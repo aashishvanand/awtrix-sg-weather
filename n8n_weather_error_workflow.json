@@ -1,0 +1,122 @@
+{
+  "name": "Ulanzi - SG Weather (errors)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "ebae6031-b6ba-41d4-8155-7b9a10f5d165",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -600,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "14601ea8-b4a6-4d7e-9545-9aad6a7e5d1f",
+              "name": "CLOCK_IP",
+              "type": "string",
+              "value": "YOUR_CLOCK_IP"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "89aac04d-8f15-4ce7-9065-f76496f058d3",
+      "name": "Config (edit per location)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns an n8n error event into a short card on the TC001. Uses the same\n// pushed-app API as the weather apps, so it needs no extra notification\n// service. lifetimeMs makes the card expire on its own: every failed run\n// (each 5 min while the problem lasts) re-pushes it and resets the timer,\n// so it disappears within LIFETIME_MS of the weather workflow recovering.\nconst LIFETIME_MS = 15 * 60 * 1000;\n\nconst ev = $('Error Trigger').first().json;\nconst exec = ev.execution || {};\nconst err = exec.error || (ev.trigger && ev.trigger.error) || {};\nconst node = exec.lastNodeExecuted || (err.node && err.node.name) || 'trigger';\n\n// Short node label, e.g. \"Fetch Air Temperature (data.gov.sg)\" -> \"FETCH AIR TEMPERATURE\".\nconst where = String(node).replace(/\\s*\\(.*?\\)\\s*/g, ' ').trim().toUpperCase();\nconst what = String(err.message || 'unknown error').replace(/\\s+/g, ' ').slice(0, 60);\n\nreturn [{ json: {\n  app: 'weather_error',\n  payload: {\n    text: `WEATHER ERR ${where}: ${what}`,\n    durationMs: 10000,\n    textCase: 'upper',\n    lifetimeMs: LIFETIME_MS,\n  },\n} }];\n"
+      },
+      "id": "213190da-d145-4c5e-bcd5-dcdfe5c7bb2a",
+      "name": "Build Error Card",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=http://{{ $('Config (edit per location)').item.json.CLOCK_IP }}/api/v1/apps/pushed/{{ $json.app }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "3a4af75e-fe2a-42de-a203-8e5f1c5e9914",
+      "name": "Push Error to Clock",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config (edit per location)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config (edit per location)": {
+      "main": [
+        [
+          {
+            "node": "Build Error Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Card": {
+      "main": [
+        [
+          {
+            "node": "Push Error to Clock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false
+  }
+}

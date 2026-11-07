@@ -1,0 +1,11 @@
+# gitleaks config: the default ruleset plus the keys this repo handles.
+[extend]
+useDefault = true
+
+# data.gov.sg API keys look like "v2:" followed by ~97 chars; the default
+# rules don't know this format.
+[[rules]]
+id = "data-gov-sg-api-key"
+description = "data.gov.sg API key"
+regex = '''v2:[A-Za-z0-9:_\-]{60,}'''
+keywords = ["v2:"]

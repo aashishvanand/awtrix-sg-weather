@@ -17,8 +17,9 @@ moon phase.
 
 ```
 Schedule trigger (n8n, every 5 min)
+  → validate the Config values
   → data.gov.sg: air temperature, relative humidity        — fetched every run
-  → data.gov.sg: 2-hour forecast, PM2.5  +  USNO: sun/moon — cached 30 min
+  → data.gov.sg: 2-hour forecast, PM2.5  +  USNO: sun/moon — cached 30 min, stale-tolerant
   → nearest station / area / region to the configured coordinates
   → Build Payloads: pick icons, gate the time-of-day apps
   → PUT to AWTRIX NG's pushed-app API, once per app
@@ -30,8 +31,10 @@ None of the data.gov.sg endpoints accept a lat/lon filter — each returns its
 full dataset on every call. Temperature and humidity are reported from a network
 of roughly 16 physical stations, the 2-hour forecast per named area (Ang Mo Kio,
 Bedok, …), and PM2.5 per one of five regions (north / south / east / west /
-central). `Build Payloads` haversine-sorts each dataset and uses whichever
-station, area, or region is physically closest to `HOME_LAT` / `HOME_LON`.
+central). Each dataset is reduced to whichever station, area, or region is
+physically closest (haversine distance) to `HOME_LAT` / `HOME_LON`: the
+forecast and PM2.5 in `Fetch Forecast/PM2.5`, so only the resolved values are
+cached, and the temperature and humidity stations in `Build Payloads`.
 
 This logic is Singapore-specific. For another location, replace the `Fetch`
 nodes with an API that covers your region.
@@ -51,6 +54,9 @@ nodes with an API that covers your region.
 4. The clock needs no WAN access for this workflow — every push is over the LAN.
    It only needs internet briefly when you add an icon, which the web UI fetches
    from LaMetric's gallery.
+5. **Keep the clock on a trusted LAN and never port-forward it.** AWTRIX's HTTP
+   API has no authentication and the pushes are plain HTTP, so anyone who can
+   reach the clock can push arbitrary content to it or change its settings.
 
 The web UI at `http://<CLOCK_IP>` is where icons, apps, and settings live.
 
@@ -192,12 +198,17 @@ Import through n8n's **Import from File**, then fill in the **Config** node:
 | `HOME_LAT` / `HOME_LON` | Coordinates used for the nearest station / area / region match |
 | `CLOCK_IP` | The AWTRIX NG clock's static IP |
 | `DATA_GOV_SG_API_KEY` | From [data.gov.sg](https://guide.data.gov.sg/developer-guide/api-keys). The endpoints work without a key, but one raises the rate limit and is more reliable |
-| `CLOCK2_IP` | Optional. Static IP of a second clock, a Ulanzi TC002 — see [Second clock (TC002)](#second-clock-tc002) below |
+| `CLOCK2_IP` | Optional. Static IP of a second clock, a Ulanzi TC002 — see [Second clock (TC002)](#second-clock-tc002) below. Leave blank (or as the `YOUR_CLOCK2_IP` placeholder) to skip it |
+
+The **Validate Config** node right after Config stops the run with a single
+clear message if a coordinate is not a number, a clock IP is not an IPv4
+address or hostname (an optional `:port` is allowed), or the API key is still
+blank or a placeholder.
 
 ### Execution flow
 
 ```
-Every 5 min → Config
+Every 5 min → Config → Validate Config
   → Fetch Air Temperature (data.gov.sg)      [every run]
   → Fetch Relative Humidity (data.gov.sg)    [every run]
   → Fetch Forecast/PM2.5 (cached 30 min)     [forecast + PM2.5 + USNO sun/moon]
@@ -209,10 +220,57 @@ Every 5 min → Config
 Temperature and humidity change minute to minute and are fetched on every run.
 The 2-hour forecast, PM2.5, and USNO data change far more slowly — the moon
 phase and sunrise/sunset need only day-level precision — so polling them every
-5 minutes returns no fresher data. `Fetch Forecast/PM2.5` caches the combined
-response in workflow static data (`$getWorkflowStaticData('global')`) and
-re-fetches only once it is older than 30 minutes, reducing those API calls by
-roughly 6×.
+5 minutes returns no fresher data. `Fetch Forecast/PM2.5` caches each of the
+three parts in workflow static data (`$getWorkflowStaticData('global')`) and
+re-fetches a part only once it is older than 30 minutes (USNO also refreshes
+when the SG date changes), reducing those API calls by roughly 6×. Only the
+resolved values are cached — the nearest area's forecast, the nearest region's
+PM2.5, and the handful of USNO fields used — about 400 bytes instead of the full
+datasets.
+
+### Failure handling
+
+- **Stale cache instead of a failed run.** The three cached sources are fetched
+  independently. If one fails (USNO is the slowest and flakiest), its previous
+  value keeps being used for up to 2 hours. After that it becomes `null`: the
+  `weather_forecast` or `aqi` app is skipped for that run (the clock keeps
+  showing its last state), and missing USNO data falls back to the fixed
+  sunrise/sunset times and the local moon-phase calculation.
+- **Empty readings.** If data.gov.sg returns an empty temperature or humidity
+  reading set, that value shows as `--` instead of crashing the run.
+- **Fail loudly only when nothing is left.** If none of `current_weather`,
+  `weather_forecast`, or `aqi` can be built, `Build Payloads` throws, listing
+  the fetch errors (an expired API key ends up here).
+- **Timeouts and retries.** The data.gov.sg fetches time out after 10 s and
+  retry once; the cached-source calls time out after 10 s; the clock pushes
+  time out after 5 s.
+- **One dead clock doesn't block the other.** Both push nodes are set to
+  *continue on error*, so a powered-off TC002 doesn't stop the TC001 update. A
+  failed push therefore doesn't mark the run as failed; it shows up only in
+  that node's output.
+- **Executions.** The workflow is set not to save successful or manual
+  executions (each one would contain the API key and home coordinates). Failed
+  executions are still saved for debugging.
+
+### Error workflow
+
+`n8n_weather_error_workflow.json` is an optional companion workflow. When the
+weather workflow fails, it pushes a `weather_error` app to the TC001 — for
+example `WEATHER ERR FETCH AIR TEMPERATURE: Request failed with status code
+401` — so a dead API key or data.gov.sg outage is visible on the clock itself.
+It uses the same pushed-app API with `lifetimeMs` 15 minutes: every failed run
+re-pushes it, and it disappears on its own about 15 minutes after the weather
+workflow recovers.
+
+1. Import `n8n_weather_error_workflow.json` (or your
+   `n8n_weather_error_workflow.local.json` copy) and set `CLOCK_IP` in its
+   Config node, then **publish / activate** it. Recent n8n versions refuse to
+   save a workflow whose error workflow has no published version (`The
+   selected error workflow has no published version`); over the REST API that
+   is `POST /api/v1/workflows/<id>/activate`.
+2. In the weather workflow, open **Settings → Error workflow** and pick it.
+   (This is stored as the workflow ID in `settings.errorWorkflow`, which is
+   different on every n8n instance, so the shipped JSON leaves it unset.)
 
 ### Apps pushed to the clock
 
@@ -274,7 +332,8 @@ The pushed-app API rejects unknown keys and validates enums strictly:
 
 ### Second clock (TC002)
 
-Setting `CLOCK2_IP` (leave blank to skip) also pushes every app to a second
+Setting `CLOCK2_IP` (leave it blank to skip — `Build Payload TC002` then emits
+nothing and the TC002 branch ends there) also pushes every app to a second
 clock, a Ulanzi TC002 (52×16 panel), in parallel with the TC001. There are two
 versions of the workflow, one per TC002 firmware. Import the one that matches
 yours; the TC001 side is identical in both.
@@ -342,7 +401,11 @@ by `POST /api/v1/workflows/<id>/activate`).
 ├── README.md
 ├── n8n_weather_workflow.json                  # importable workflow (TC002 on AWTRIX NG), secrets scrubbed
 ├── n8n_weather_workflow.ulanzi-firmware.json  # same, for a TC002 on the stock Ulanzi firmware
-└── n8n_weather_workflow.local.json            # working copy with real secrets (gitignored)
+├── n8n_weather_workflow.local.json            # working copy with real secrets (gitignored)
+├── n8n_weather_error_workflow.json            # optional error workflow (shows failures on the clock)
+├── n8n_weather_error_workflow.local.json      # working copy with the real clock IP (gitignored)
+├── .pre-commit-config.yaml / .gitleaks.toml   # gitleaks secret scan on commit
+└── TODO.md
 ```
 
 ## Before publishing this repository
@@ -353,3 +416,7 @@ by `POST /api/v1/workflows/<id>/activate`).
   **`n8n_weather_workflow.ulanzi-firmware.json`** — confirm the `Config`
   node's `DATA_GOV_SG_API_KEY` is a placeholder. Deploy from
   `n8n_weather_workflow.local.json` (gitignored) instead.
+- **Secret scan.** `brew install pre-commit && pre-commit install` once, and
+  gitleaks checks every commit. `.gitleaks.toml` adds a rule for data.gov.sg's
+  `v2:…` key format, which the default ruleset doesn't recognise. To scan the
+  full history: `gitleaks detect --config .gitleaks.toml`.
