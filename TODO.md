@@ -1,18 +1,44 @@
 # TODO
 
-Triaged from an external review (Nov 2026). Applies to all workflow variants
+Triaged from an external review (Nov 2026), with additional code, firmware,
+security and UI findings from Dec 2026. Applies to all workflow variants
 (`n8n_weather_workflow.json`, `.ulanzi-firmware.json`, and your `.local.json`).
 
 ## Open
 
 - [ ] **Move the data.gov.sg API key out of the Config node** (deferred).
       Today it's a Set-node value, so it's in the workflow JSON and the n8n DB.
-      Execution logs no longer matter: successful runs aren't saved any more.
-      Use an n8n Header Auth credential (`x-api-key`) instead. Caveat:
-      forecast and PM2.5 are fetched with `this.helpers.httpRequest` inside a
-      Code node, and Code nodes can't use credentials. Those calls would have
-      to move into HTTP Request nodes (four keyed calls in total), and the
-      per-source stale-cache logic would have to follow them.
+      Successful and manual executions aren't saved, but failed ones still are
+      (see the README's "Where the API key ends up"). Use an n8n Header Auth
+      credential (`x-api-key`) instead. Caveat: forecast and PM2.5 are
+      fetched with `this.helpers.httpRequest` inside a Code node, and Code
+      nodes can't use credentials. Those calls would have to move into HTTP Request nodes
+      (four keyed calls in total), and the per-source stale-cache logic would
+      have to follow them.
+- [ ] **Generate the workflow variants from one shared source.** The AWTRIX
+      and stock-TC002 JSONs duplicate most Code-node JavaScript and the large
+      base64 icon tables, making fixes easy to miss in one variant. (A test
+      now fails if the shared Code nodes drift apart, which covers most of
+      the risk.) Keep shared logic and device-specific adapters under `src/`,
+      then generate both importable JSONs with a small build script. Verify that published files
+      still contain only placeholders.
+- [ ] **Set a support policy for the stock TC002 variant.** Prefer AWTRIX NG on
+      both clocks for consistent payloads and app expiry. If the stock variant
+      remains, test it on real hardware before claiming support (the README
+      already notes it is no longer live-tested), or mark it legacy. Document
+      that stock firmware cannot expire cards when n8n stops.
+- [ ] **Document the firmware and network deployment baseline.** Record a
+      known-good AWTRIX NG version, back up clock configuration/icons before
+      upgrades, and test one clock before updating both. Extend the existing
+      no-port-forward warning with an IoT VLAN/SSID, inbound HTTP restricted to
+      n8n where practical, and only the WAN access actually needed.
+- [ ] **UI polish pass.**
+  - [ ] Test 10–15 s per app on TC002 instead of 30 s; five apps currently
+        make a 2½-minute rotation.
+  - [ ] Distinguish `NOW` observations from `NEXT` forecast content; the
+        current-weather icon is forecast-derived.
+  - [ ] Keep the on-device `PM2.5` wording and avoid presenting the custom
+        severity ramp as an official AQI/PSI conversion.
 - [ ] **Skip pushes that haven't changed** (deferred). Each run sends ~3 apps ×
       2 clocks of mostly identical PUTs. The TC002 ones also carry inline
       base64 GIFs. Possible fix: hash each payload, keep the hash in
@@ -22,33 +48,10 @@ Triaged from an external review (Nov 2026). Applies to all workflow variants
   - Benefit: only LAN traffic.
   - `sunrise_sunset` and `moon_phase` must keep pushing every run because of
     their `lifetimeMs`.
-- [ ] **One-time manual setup** for the items done below:
-  - [x] import + publish the error workflow and select it under the weather
-    workflow's **Settings → Error workflow** (deployed Nov 2026);
-  - [ ] run `pre-commit install` to enable the gitleaks hook.
-
-## Done (Nov 2026)
-
-- [x] Blank or placeholder `CLOCK2_IP` now skips the TC002 branch
-      (`Build Payload TC002` returns no items).
-- [x] Moderate Rain → `49300`, matching the README.
-- [x] Forecast / PM2.5 / USNO are fetched independently
-      (`Promise.allSettled`), each serving a stale value for up to 2 h, so
-      the USNO fallbacks in `Build Payloads` are reachable now.
-- [x] Empty data.gov.sg reading sets show `--` instead of throwing. The run
-      fails only when none of the three core apps can be built.
-- [x] Cache keeps only the resolved values (~400 B, down from ~8 KB of
-      datasets).
-- [x] Timeouts on all HTTP calls, one retry on the data.gov.sg fetch nodes,
-      and continue-on-error on both push nodes.
-- [x] Workflow settings: successful and manual executions are no longer
-      saved; failed ones still are.
-- [x] **Validate Config** node checks coordinates, clock hosts and the API
-      key. The USNO URL is built from validated numbers.
-- [x] README: never port-forward the clock (no auth, plain HTTP).
-- [x] Error workflow (`n8n_weather_error_workflow.json`) that shows failures
-      on the TC001 as a `weather_error` app.
-- [x] gitleaks pre-commit hook plus a rule for data.gov.sg `v2:` keys.
+  - Core apps now have a 15-min lifetime, so they must be refreshed before
+    expiry; a 30-min forced re-push would be too slow.
+- [ ] **Run `pre-commit install`** to enable the local gitleaks hook. CI
+      already runs gitleaks, so this is only an early warning before a push.
 
 ## Rejected
 

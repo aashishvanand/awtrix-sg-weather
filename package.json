@@ -1,0 +1,10 @@
+{
+  "name": "ulanzi-sg-weather",
+  "private": true,
+  "description": "Tests for the n8n workflow Code nodes (no dependencies)",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test"
+  }
+}
