@@ -12,3 +12,5 @@
 
 # IDE settings
 .claude/
+# Local build config (home coordinates / clock IPs), see local.config.example.json
+local.config.json

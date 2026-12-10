@@ -1,10 +1,13 @@
 {
   "name": "ulanzi-sg-weather",
   "private": true,
-  "description": "Tests for the n8n workflow Code nodes (no dependencies)",
+  "description": "Builds the n8n workflow JSONs from src/ and tests their Code nodes (no dependencies)",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "test": "node --test"
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs --check && node --test"
   }
 }

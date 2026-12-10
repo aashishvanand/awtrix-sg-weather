@@ -1,0 +1,29 @@
+// Forecast and PM2.5 change far less often (~30-60 min) than the live
+// temp/humidity readings, so Resolve Slow Data caches them in workflow
+// static data. This node decides which of them are due for a refresh: it
+// emits one item per due source for the HTTP Request node that follows
+// (which holds the data.gov.sg API key as an n8n credential; Code nodes
+// can't use credentials), or a single { fetch: false } item when the cache
+// is fresh, which "Anything to Fetch?" routes straight to Resolve Slow Data.
+//
+// A source is due when it's missing from the cache or older than
+// REFRESH_MS. Keep REFRESH_MS in step with Resolve Slow Data.
+const REFRESH_MS = 30 * 60 * 1000;
+const now = Date.now();
+const cache = $getWorkflowStaticData('global').slowCache || {};
+
+// endpoint: the last path segment under
+// https://api-open.data.gov.sg/v2/real-time/api/ - the HTTP Request node
+// builds the URL itself, so the key can only ever go to data.gov.sg.
+const SOURCES = [
+  { source: 'forecast', endpoint: 'two-hr-forecast' },
+  { source: 'pm25', endpoint: 'pm25' },
+];
+
+const due = SOURCES.filter(({ source }) => {
+  const entry = cache[source];
+  return !entry || !(now - entry.at < REFRESH_MS);
+});
+
+if (!due.length) return [{ json: { fetch: false } }];
+return due.map((s) => ({ json: { fetch: true, ...s } }));

@@ -27,6 +27,8 @@ for (const file of FILES) {
     test('mapped by failing node otherwise', async () => {
       assert.equal(await text(event('Fetch Air Temperature (data.gov.sg)', 'Request failed with status code 401')), 'WEATHER API KEY ERR');
       assert.equal(await text(event('Fetch Relative Humidity (data.gov.sg)', 'timeout of 10000ms exceeded')), 'WEATHER API DOWN');
+      assert.equal(await text(event('Fetch Air Temperature (data.gov.sg)', 'Node does not have any credentials set')), 'WEATHER API KEY ERR');
+      assert.equal(await text(event('Fetch Air Temperature (data.gov.sg)', 'Credential with ID "x" does not exist for type "httpHeaderAuth".')), 'WEATHER API KEY ERR');
       assert.equal(await text(event('Validate Config', 'Config (edit per location): CLOCK_IP must be ...')), 'WEATHER CONFIG ERR');
       assert.equal(await text({}), 'WEATHER ERR');
     });

@@ -16,8 +16,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      # Runs the Code nodes from the workflow JSONs against fixtures, and
-      # checks the JSONs parse, hold only placeholders, and haven't drifted.
+      # Checks the workflow JSONs are up to date with src/ (npm run build),
+      # then runs their Code nodes against fixtures and checks they parse,
+      # hold only placeholders, and send the API key only via the credential.
       - run: npm test
 
   gitleaks:

@@ -20,12 +20,12 @@ for (const v of VARIANTS) {
     });
 
     if (v.firmware === 'ng') {
-      test('52x16 layout, 30 s, lifetime copied', async () => {
+      test('52x16 layout, 15 s, lifetime copied', async () => {
         const out = byApp(await run(upstream), 'tc002Payload');
         assert.deepEqual(Object.keys(out).sort(), ['aqi', 'current_weather']);
         for (const p of Object.values(out)) {
           assert.deepEqual(Object.keys(p).sort(), ['durationMs', 'layout', 'lifetimeMs']);
-          assert.equal(p.durationMs, 30000);
+          assert.equal(p.durationMs, 15000);
           assert.equal(p.lifetimeMs, 900000);
           assert.equal(p.layout.version, 1);
         }
@@ -41,7 +41,7 @@ for (const v of VARIANTS) {
         assert.deepEqual(Object.keys(payloads).sort(), [...ALL_APPS].sort());
         for (const app of ['weather_forecast', 'sunrise_sunset', 'moon_phase']) assert.deepEqual(payloads[app], {}, app);
         const cw = payloads.current_weather;
-        assert.equal(cw.duration, 30);
+        assert.equal(cw.duration, 15);
         assert.ok(cw.text.every((t) => /^[\x20-\x7E]*$/.test(t.content)));
         assert.equal(cw.text[0].content, 'TMP 30');
         assert.match(cw.image[0].data, /^data:image\/gif;base64,/);

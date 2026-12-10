@@ -65,7 +65,7 @@ export async function runNode(wf, name, { nodes = {}, input = [], staticData = {
 export const HOME = { lat: 1.35, lon: 103.85 };
 export const config = (over = {}) => ({
   HOME_LAT: String(HOME.lat), HOME_LON: String(HOME.lon),
-  CLOCK_IP: '192.168.1.10', CLOCK2_IP: '192.168.1.11', DATA_GOV_SG_API_KEY: 'test-key', ...over,
+  CLOCK_IP: '192.168.1.10', CLOCK2_IP: '192.168.1.11', ...over,
 });
 
 // SG wall-clock time (UTC+8) on a fixed date -> epoch ms.

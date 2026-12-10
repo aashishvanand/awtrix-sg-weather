@@ -1,0 +1,205 @@
+{
+  "name": "@name",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "name": "Every 5min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-1600, 0]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": "@config"
+        }
+      },
+      "name": "Config (edit per location)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-1400, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "@code validate-config.js"
+      },
+      "name": "Validate Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-1200, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api-open.data.gov.sg/v2/real-time/api/air-temperature",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "name": "Fetch Air Temperature (data.gov.sg)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-1000, 0],
+      "credentials": "@credential",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api-open.data.gov.sg/v2/real-time/api/relative-humidity",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "name": "Fetch Relative Humidity (data.gov.sg)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-800, 0],
+      "credentials": "@credential",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "@code plan-slow-fetches.js"
+      },
+      "name": "Plan Slow Fetches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-600, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "slow-fetch-due",
+              "leftValue": "={{ $json.fetch }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Anything to Fetch?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-400, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api-open.data.gov.sg/v2/real-time/api/{{ $json.endpoint }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "name": "Fetch Forecast/PM2.5 (data.gov.sg)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-200, -160],
+      "credentials": "@credential",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "@code resolve-slow-data.js"
+      },
+      "name": "Resolve Slow Data (cached 30min)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "@code build-payloads.js"
+      },
+      "name": "Build Payloads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [200, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "@code push/tc001.js"
+      },
+      "name": "Push to Clock",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "@code {tc002}/build-payload.js"
+      },
+      "name": "Build Payload TC002",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [200, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "@code push/{tc002}.js"
+      },
+      "name": "Push to Clock 2 (TC002)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 200]
+    }
+  ],
+  "connections": {
+    "Every 5min": { "main": [[{ "node": "Config (edit per location)", "type": "main", "index": 0 }]] },
+    "Config (edit per location)": { "main": [[{ "node": "Validate Config", "type": "main", "index": 0 }]] },
+    "Validate Config": { "main": [[{ "node": "Fetch Air Temperature (data.gov.sg)", "type": "main", "index": 0 }]] },
+    "Fetch Air Temperature (data.gov.sg)": { "main": [[{ "node": "Fetch Relative Humidity (data.gov.sg)", "type": "main", "index": 0 }]] },
+    "Fetch Relative Humidity (data.gov.sg)": { "main": [[{ "node": "Plan Slow Fetches", "type": "main", "index": 0 }]] },
+    "Plan Slow Fetches": { "main": [[{ "node": "Anything to Fetch?", "type": "main", "index": 0 }]] },
+    "Anything to Fetch?": {
+      "main": [
+        [{ "node": "Fetch Forecast/PM2.5 (data.gov.sg)", "type": "main", "index": 0 }],
+        [{ "node": "Resolve Slow Data (cached 30min)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch Forecast/PM2.5 (data.gov.sg)": { "main": [[{ "node": "Resolve Slow Data (cached 30min)", "type": "main", "index": 0 }]] },
+    "Resolve Slow Data (cached 30min)": { "main": [[{ "node": "Build Payloads", "type": "main", "index": 0 }]] },
+    "Build Payloads": { "main": [[{ "node": "Push to Clock", "type": "main", "index": 0 }]] },
+    "Push to Clock": { "main": [[{ "node": "Build Payload TC002", "type": "main", "index": 0 }]] },
+    "Build Payload TC002": { "main": [[{ "node": "Push to Clock 2 (TC002)", "type": "main", "index": 0 }]] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, VARIANTS, loadWorkflow, nodeCode } from './helpers.mjs';
+import { outputs, CREDENTIAL_NAME } from '../scripts/build.mjs';
 
 const jsonFiles = fs.readdirSync(ROOT).filter((f) => f.endsWith('.json'));
 const PUBLISHED = ['n8n_weather_workflow.json', 'n8n_weather_workflow.ulanzi-firmware.json', 'n8n_weather_error_workflow.json'];
@@ -35,6 +36,12 @@ test('workflow wiring: push to TC001, then build + push TC002', () => {
       for (const out of c.main) for (const t of out) assert.ok(names.has(t.node), `${v.file}: ${from} -> ${t.node}`);
     }
     const next = (n) => wf.connections[n].main[0].map((t) => t.node);
+    assert.deepEqual(next('Fetch Relative Humidity (data.gov.sg)'), ['Plan Slow Fetches']);
+    assert.deepEqual(next('Plan Slow Fetches'), ['Anything to Fetch?']);
+    assert.deepEqual(wf.connections['Anything to Fetch?'].main.map((out) => out.map((t) => t.node)),
+      [['Fetch Forecast/PM2.5 (data.gov.sg)'], ['Resolve Slow Data (cached 30min)']]);
+    assert.deepEqual(next('Fetch Forecast/PM2.5 (data.gov.sg)'), ['Resolve Slow Data (cached 30min)']);
+    assert.deepEqual(next('Resolve Slow Data (cached 30min)'), ['Build Payloads']);
     assert.deepEqual(next('Build Payloads'), ['Push to Clock']);
     assert.deepEqual(next('Push to Clock'), ['Build Payload TC002']);
     assert.deepEqual(next('Build Payload TC002'), ['Push to Clock 2 (TC002)']);
@@ -50,5 +57,33 @@ test('shared Code nodes are identical across variants', () => {
       if (deviceSpecific && o.firmware !== base.firmware) continue;
       assert.equal(nodeCode(o.wf, name), nodeCode(base.wf, name), `${o.file}: "${name}" differs from ${base.file}`);
     }
+  }
+});
+
+test('generated workflows are up to date with src/ (npm run build)', () => {
+  for (const { file, text } of outputs()) {
+    assert.equal(fs.readFileSync(path.join(ROOT, file), 'utf8'), text, `${file} is stale: run npm run build`);
+  }
+});
+
+test('the data.gov.sg key is only ever sent by the credential, and only to data.gov.sg', () => {
+  for (const v of VARIANTS) {
+    const wf = loadWorkflow(v.file);
+    const keyed = wf.nodes.filter((n) => n.credentials);
+    assert.deepEqual(keyed.map((n) => n.name).sort(), [
+      'Fetch Air Temperature (data.gov.sg)', 'Fetch Forecast/PM2.5 (data.gov.sg)', 'Fetch Relative Humidity (data.gov.sg)',
+    ], v.file);
+    for (const n of keyed) {
+      assert.equal(n.parameters.authentication, 'genericCredentialType', `${v.file}: ${n.name}`);
+      assert.equal(n.parameters.genericAuthType, 'httpHeaderAuth', `${v.file}: ${n.name}`);
+      assert.equal(n.credentials.httpHeaderAuth.name, CREDENTIAL_NAME, `${v.file}: ${n.name}`);
+      assert.match(n.parameters.url, /^=?https:\/\/api-open\.data\.gov\.sg\/v2\/real-time\/api\//, `${v.file}: ${n.name}`);
+    }
+    const raw = JSON.stringify(wf);
+    assert.doesNotMatch(raw, /x-api-key"/i, `${v.file}: hand-built key header`);
+    const config = wf.nodes.find((n) => n.name === 'Config (edit per location)').parameters.assignments.assignments;
+    assert.ok(!config.some((a) => a.name === 'DATA_GOV_SG_API_KEY'), `${v.file}: key field in Config`);
+    // The slow fetch continues on error so Resolve Slow Data can fall back to the cache.
+    assert.equal(wf.nodes.find((n) => n.name === 'Fetch Forecast/PM2.5 (data.gov.sg)').onError, 'continueRegularOutput');
   }
 });

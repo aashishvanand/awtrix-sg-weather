@@ -11,10 +11,10 @@ const PAYLOADS = [
 for (const v of VARIANTS) {
   describe(`push nodes [${v.file}, ${v.firmware}]`, () => {
     const wf = loadWorkflow(v.file);
-    const push1 = (sd, http, cfg = config()) =>
-      runNode(wf, 'Push to Clock', { nodes: { 'Config (edit per location)': cfg }, input: PAYLOADS, staticData: sd, http });
-    const push2 = (sd, http, cfg = config()) =>
-      runNode(wf, 'Push to Clock 2 (TC002)', { nodes: { 'Config (edit per location)': cfg }, input: PAYLOADS, staticData: sd, http });
+    const push1 = (sd, http, cfg = config(), { input = PAYLOADS, now } = {}) =>
+      runNode(wf, 'Push to Clock', { nodes: { 'Config (edit per location)': cfg }, input, staticData: sd, http, now });
+    const push2 = (sd, http, cfg = config(), { input = PAYLOADS, now } = {}) =>
+      runNode(wf, 'Push to Clock 2 (TC002)', { nodes: { 'Config (edit per location)': cfg }, input, staticData: sd, http, now });
 
     test('TC001: PUTs each app and passes the payloads through', async () => {
       const sd = {};
@@ -103,6 +103,88 @@ for (const v of VARIANTS) {
       const sd = { pushHealth: { TC001: { streak: 2 }, TC002: { streak: 2 } } };
       await push1(sd, dead);
       await assert.rejects(push2(sd, dead), (e) => /TC001 OFFLINE \|.* \|\| TC002 OFFLINE \|/.test(e.message));
+    });
+
+    describe('unchanged payloads', () => {
+      const T0 = Date.parse('2026-12-06T12:00:00+08:00');
+      const MIN = 60 * 1000;
+      const core = (text) => ({ app: 'current_weather', payload: { text, lifetimeMs: 15 * MIN }, tc002Payload: { text, lifetimeMs: 15 * MIN } });
+      const short = { app: 'moon_phase', payload: { text: 'M', lifetimeMs: 6 * MIN }, tc002Payload: { text: 'M', lifetimeMs: 6 * MIN } };
+      const noLifetime = { app: 'aqi', payload: { text: 'P' }, tc002Payload: {} };
+      const apps = (http) => http.calls.map((c) => decodeURIComponent(c.url.match(/(?:pushed\/|name=)([^/?&]+)$/)[1]));
+
+      test('15-min lifetime: sent every other run; 6-min lifetime: every run', async () => {
+        const sd = {};
+        const input = [core('A'), short];
+        const sentAt = [];
+        for (let run = 0; run < 5; run++) {
+          const http = mockHttp(() => ({}));
+          const out = await push2(sd, http, config(), { input, now: T0 + run * 5 * MIN + run * 1000 });
+          sentAt.push(apps(http));
+          if (run === 1) assert.deepEqual(out.map((o) => !!o.json.unchanged), [true, false]);
+        }
+        assert.deepEqual(sentAt, [
+          ['current_weather', 'moon_phase'], ['moon_phase'], ['current_weather', 'moon_phase'],
+          ['moon_phase'], ['current_weather', 'moon_phase'],
+        ]);
+      });
+
+      test('a changed payload is sent at once', async () => {
+        const sd = {};
+        await push2(sd, mockHttp(() => ({})), config(), { input: [core('A')], now: T0 });
+        const http = mockHttp(() => ({}));
+        await push2(sd, http, config(), { input: [core('B')], now: T0 + 5 * MIN });
+        assert.deepEqual(apps(http), ['current_weather']);
+      });
+
+      test('no lifetime: re-sent every 15 min at the latest', async () => {
+        const sd = {};
+        const sends = [];
+        for (let run = 0; run < 4; run++) {
+          const http = mockHttp(() => ({}));
+          await push2(sd, http, config(), { input: [noLifetime], now: T0 + run * 5 * MIN });
+          sends.push(http.calls.length);
+        }
+        assert.deepEqual(sends, [1, 0, 0, 1]);
+      });
+
+      test('a run that sends nothing leaves the health record alone', async () => {
+        const sd = {};
+        await push2(sd, mockHttp(() => ({})), config(), { input: [core('A')], now: T0 });
+        const before = structuredClone(sd.pushHealth.TC002);
+        const http = mockHttp(() => ({}));
+        await push2(sd, http, config(), { input: [core('A')], now: T0 + 5 * MIN });
+        assert.equal(http.calls.length, 0);
+        assert.deepEqual(sd.pushHealth.TC002, before);
+      });
+
+      test('after the clock was unreachable, everything is re-sent', async () => {
+        const sd = {};
+        const input = [core('A'), { ...core('B'), app: 'weather_forecast' }];
+        await push1(sd, mockHttp(() => ({})), config(), { input, now: T0 });
+        await push1(sd, mockHttp(() => { throw unreachable(); }), config(), { input, now: T0 + 5 * MIN });
+        const http = mockHttp(() => ({}));
+        await push1(sd, http, config(), { input, now: T0 + 6 * MIN });
+        assert.equal(http.calls.length, 2);
+      });
+
+      test('a rejected app is retried next run; the others are not', async () => {
+        const sd = {};
+        const input = [core('A'), { ...core('B'), app: 'weather_forecast' }];
+        await push1(sd, mockHttp(({ url }) => { if (url.includes('weather_forecast')) throw httpError(422); return {}; }),
+          config(), { input, now: T0 });
+        const http = mockHttp(() => ({}));
+        await push1(sd, http, config(), { input, now: T0 + 5 * MIN });
+        assert.deepEqual(apps(http), ['weather_forecast']);
+      });
+
+      test('a new clock IP starts afresh', async () => {
+        const sd = {};
+        await push1(sd, mockHttp(() => ({})), config(), { input: [core('A')], now: T0 });
+        const http = mockHttp(() => ({}));
+        await push1(sd, http, config({ CLOCK_IP: '192.168.1.99' }), { input: [core('A')], now: T0 + 5 * MIN });
+        assert.equal(http.calls.length, 1);
+      });
     });
   });
 }

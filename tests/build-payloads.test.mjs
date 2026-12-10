@@ -103,7 +103,7 @@ for (const v of VARIANTS) {
 
     test('forecast window and PM2.5 band', async () => {
       const out = byApp(await run(oneSet({ S_NEAR: 30 }), oneSet({ S_NEAR: 70 }), slow({ pm25: 45.4 })));
-      assert.equal(out.weather_forecast.text, 'FORECAST 5-7PM');
+      assert.equal(out.weather_forecast.text, 'NEXT 5-7PM');
       assert.equal(out.aqi.text, 'PM2.5 45');
       assert.equal(out.aqi.icon, '39710');
     });
