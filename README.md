@@ -637,9 +637,13 @@ file and is still edited directly.
 ├── tests/                                     # fixture tests for the workflows' Code nodes (npm test)
 ├── package.json                               # build and test scripts, no dependencies
 ├── .github/workflows/ci.yml                   # CI: build check + tests + gitleaks on every push / PR
-├── .pre-commit-config.yaml / .gitleaks.toml   # gitleaks secret scan on commit
-└── TODO.md
+└── .pre-commit-config.yaml / .gitleaks.toml   # gitleaks secret scan on commit
 ```
+
+Open work is tracked as GitHub issues (not a TODO file): #1–#4 cover the
+alert static-data bug, the live-n8n verifications, the TC002 scrolling
+check, and the TC001 firmware version. Branch from an issue (`gh issue
+develop <n> --checkout`) and close it from the PR with `Fixes #<n>`.
 
 ## Before publishing this repository
 
