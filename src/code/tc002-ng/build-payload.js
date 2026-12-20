@@ -1,8 +1,9 @@
 // CLOCK2_IP is optional: when it's blank (or still the YOUR_CLOCK2_IP
-// placeholder) emit no items, which ends this branch so Push to Clock 2
-// never runs.
+// placeholder) emit one skip item instead of no items, so the branch still
+// reaches Push to Clock 2 and then Check Clock Health, which raises the
+// alerts for both clocks. Push to Clock 2 skips a blank CLOCK2_IP itself.
 const clock2Ip = String($('Config (edit per location)').first().json.CLOCK2_IP || '').trim();
-if (!clock2Ip || /^YOUR_/i.test(clock2Ip)) return [];
+if (!clock2Ip || /^YOUR_/i.test(clock2Ip)) return [{ json: { skip: 'CLOCK2_IP is blank' } }];
 
 // TC002 runs AWTRIX NG (1.2.2+), so it takes the same pushed-app API as the
 // TC001 (PUT /api/v1/apps/pushed/<app>), but its panel is 52x16. A plain

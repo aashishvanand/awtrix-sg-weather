@@ -45,6 +45,8 @@ test('workflow wiring: push to TC001, then build + push TC002', () => {
     assert.deepEqual(next('Build Payloads'), ['Push to Clock']);
     assert.deepEqual(next('Push to Clock'), ['Build Payload TC002']);
     assert.deepEqual(next('Build Payload TC002'), ['Push to Clock 2 (TC002)']);
+    assert.deepEqual(next('Push to Clock 2 (TC002)'), ['Check Clock Health']);
+    assert.equal(wf.connections['Check Clock Health'], undefined, `${v.file}: Check Clock Health is last`);
   }
 });
 

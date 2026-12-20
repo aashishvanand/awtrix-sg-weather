@@ -18,8 +18,8 @@ for (const file of FILES) {
     const text = async (ev) => (await card(ev))[0].json.body.text;
 
     test('short text from "<SHORT> | detail" messages', async () => {
-      assert.equal(await text(event('Push to Clock 2 (TC002)', 'TC002 OFFLINE | unreachable at x, 3 runs in a row')), 'TC002 OFFLINE');
-      assert.equal(await text(event('Push to Clock 2 (TC002)',
+      assert.equal(await text(event('Check Clock Health', 'TC002 OFFLINE | unreachable at x, 3 runs in a row')), 'TC002 OFFLINE');
+      assert.equal(await text(event('Check Clock Health',
         'TC001 OFFLINE | a, 3 runs in a row || TC002 PUSH ERR | b, 4 runs in a row')), 'TC001 OFFLINE / TC002 PUSH ERR');
       assert.equal(await text(event('Build Payloads', 'WEATHER STALE | No temperature ...')), 'WEATHER STALE');
     });
