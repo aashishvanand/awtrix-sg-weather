@@ -14,9 +14,12 @@ for (const v of VARIANTS) {
     const wf = loadWorkflow(v.file);
     const run = (input, cfg = config()) => runNode(wf, NODE, { nodes: { 'Config (edit per location)': cfg }, input });
 
-    test('blank or placeholder CLOCK2_IP emits nothing', async () => {
-      assert.deepEqual(await run(upstream, config({ CLOCK2_IP: '' })), []);
-      assert.deepEqual(await run(upstream, config({ CLOCK2_IP: 'YOUR_CLOCK2_IP' })), []);
+    test('blank or placeholder CLOCK2_IP emits one skip item', async () => {
+      for (const cfg of [config({ CLOCK2_IP: '' }), config({ CLOCK2_IP: 'YOUR_CLOCK2_IP' })]) {
+        const out = await run(upstream, cfg);
+        assert.equal(out.length, 1);
+        assert.match(out[0].json.skip, /CLOCK2_IP/);
+      }
     });
 
     if (v.firmware === 'ng') {

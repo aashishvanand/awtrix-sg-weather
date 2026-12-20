@@ -23,7 +23,7 @@ Schedule trigger (n8n, every 5 min)
   → nearest station / area / region to the configured coordinates
   → Build Payloads: pick icons, gate the time-of-day apps
   → PUT to AWTRIX NG's pushed-app API, once per changed app, then the optional TC002
-  → alert through the error workflow if a clock stays unreachable
+  → check both clocks' health; alert through the error workflow if one has failed 3 runs
 ```
 
 ### Nearest-match
@@ -294,10 +294,11 @@ Every 5 min → Config → Validate Config
   → Build Payloads                           [nearest-match, icon and app selection]
   → Push to Clock                            [PUT /api/v1/apps/pushed/<app>, changed apps]
   → Build Payload TC002 → Push to Clock 2    [optional second clock, see below]
+  → Check Clock Health                       [raises the alert if a clock has failed 3 runs]
 ```
 
 The TC002 steps run after the TC001 push rather than in parallel with it, so
-the last push node can check how both clocks did (see
+`Check Clock Health` sees how both clocks did (see
 [Failure handling](#failure-handling)).
 
 **Why the forecast, PM2.5, and sun/moon data are cached for 30 minutes.**
@@ -355,12 +356,15 @@ straight to `Resolve Slow Data`, so no request is made at all.
   run fails with `TC001 OFFLINE` / `TC002 OFFLINE` (no response) or
   `TC00x PUSH ERR` (the clock answered with an error, such as a 422 for a
   rejected payload), and the error workflow shows that on whichever clock
-  still works. One fully successful run resets the count. The check runs in
-  the last push node of each run, so the alert never stops the other clock
-  from being updated.
+  still works. One fully successful run resets the count. The check is the
+  final `Check Clock Health` node, which always runs and never blocks either
+  clock from being updated: the push nodes only record their outcome. They
+  deliberately never throw, because a Code node that throws doesn't get its
+  static-data changes saved, which used to discard the other clock's
+  `pushHealth` / `pushCache` while one clock was alerting.
 - **Data problems and clock problems are told apart.** Missing upstream data
   fails the run in `Build Payloads` with `WEATHER STALE`; an unreachable
-  clock fails it in a push node with `… OFFLINE`.
+  clock fails it in `Check Clock Health` with `… OFFLINE`.
 - **Executions.** The workflow is set not to save successful or manual
   executions. Failed executions are still saved for debugging; they hold
   your coordinates and clock IPs, but not the API key.
@@ -521,7 +525,7 @@ Run AWTRIX NG on both clocks if you can: the payloads are the same, and only
 AWTRIX NG can expire a card on its own when n8n stops (see below).
 
 ```
-Build Payloads → Push to Clock → Build Payload TC002 → Push to Clock 2 (TC002)
+Build Payloads → Push to Clock → Build Payload TC002 → Push to Clock 2 (TC002) → Check Clock Health
 ```
 
 #### TC002 on AWTRIX NG
@@ -640,10 +644,9 @@ file and is still edited directly.
 └── .pre-commit-config.yaml / .gitleaks.toml   # gitleaks secret scan on commit
 ```
 
-Open work is tracked as GitHub issues (not a TODO file): #1–#4 cover the
-alert static-data bug, the live-n8n verifications, the TC002 scrolling
-check, and the TC001 firmware version. Branch from an issue (`gh issue
-develop <n> --checkout`) and close it from the PR with `Fixes #<n>`.
+Open work is tracked as GitHub issues (not a TODO file). Branch from an issue
+(`gh issue develop <n> --checkout`) and close it from the PR with
+`Fixes #<n>`.
 
 ## Before publishing this repository
 

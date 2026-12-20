@@ -15,6 +15,7 @@ for (const v of VARIANTS) {
       runNode(wf, 'Push to Clock', { nodes: { 'Config (edit per location)': cfg }, input, staticData: sd, http, now });
     const push2 = (sd, http, cfg = config(), { input = PAYLOADS, now } = {}) =>
       runNode(wf, 'Push to Clock 2 (TC002)', { nodes: { 'Config (edit per location)': cfg }, input, staticData: sd, http, now });
+    const check = (sd) => runNode(wf, 'Check Clock Health', { staticData: sd });
 
     test('TC001: PUTs each app and passes the payloads through', async () => {
       const sd = {};
@@ -77,32 +78,65 @@ for (const v of VARIANTS) {
       assert.equal(sd.pushHealth.TC001.streak, 0);
     });
 
-    test('alerts after 3 failed runs; TC001 defers to the TC002 node when it is enabled', async () => {
+    test('push nodes never throw; Check Clock Health alerts after 3 failed runs', async () => {
       const dead = mockHttp(() => { throw unreachable(); });
       const ok = mockHttp(() => ({}));
       const sd = {};
-      for (let run = 1; run <= 2; run++) { await push1(sd, dead); await push2(sd, ok); }
-      await push1(sd, dead);                                   // 3rd failure: no throw here
-      await assert.rejects(push2(sd, ok), /^Error: TC001 OFFLINE \| unreachable at 192\.168\.1\.10 .*3 runs in a row/);
+      for (let run = 1; run <= 2; run++) {
+        await push1(sd, dead);                                 // no throw, ever
+        await push2(sd, ok);
+        await check(sd);
+      }
+      await push1(sd, dead);                                   // 3rd failure
+      await push2(sd, ok);
+      await assert.rejects(check(sd), /^Error: TC001 OFFLINE \| unreachable at 192\.168\.1\.10 .*3 runs in a row/);
       await push1(sd, ok);                                     // recovers
       await push2(sd, ok);
+      await check(sd);
     });
 
-    test('with TC002 disabled, the TC001 node alerts itself', async () => {
+    test('the TC002\'s push results persist while the TC001 is alerting', async () => {
+      const dead = mockHttp(() => { throw unreachable(); });
+      const sd = { pushHealth: { TC001: { streak: 2, kind: 'OFFLINE', detail: 'x' } } };
+      await push1(sd, dead);                                   // 3rd TC001 failure, no throw
+      await push2(sd, mockHttp(() => ({})));
+      // The regression: this used to be thrown away with the TC002 node.
+      assert.equal(sd.pushHealth.TC002.streak, 0);
+      assert.ok(sd.pushHealth.TC002.lastOkAt);
+      assert.deepEqual(Object.keys(sd.pushCache.TC002.apps).sort(), ['aqi', 'current_weather', 'weather_forecast']);
+      await assert.rejects(check(sd), /TC001 OFFLINE \| /);
+    });
+
+    test('with TC002 disabled, the TC002 node clears its state and the TC001 alert still fires', async () => {
       const dead = mockHttp(() => { throw unreachable(); });
       const cfg = config({ CLOCK2_IP: 'YOUR_CLOCK2_IP' });
-      const sd = { pushHealth: { TC002: { streak: 9, kind: 'OFFLINE', detail: 'old' } } };
-      await push1(sd, dead, cfg);
-      await push1(sd, dead, cfg);
+      const sd = {
+        pushHealth: { TC002: { streak: 9, kind: 'OFFLINE', detail: 'old' } },
+        pushCache: { TC002: { host: '192.168.1.11', apps: { aqi: { fp: 'x', at: 0 } } } },
+      };
+      const http2 = mockHttp(() => ({}));
+      for (let run = 1; run <= 3; run++) {
+        await push1(sd, dead, cfg);
+        await push2(sd, http2, cfg);                           // skip item, no HTTP
+        if (run < 3) await check(sd);
+      }
+      assert.equal(http2.calls.length, 0);
       assert.equal(sd.pushHealth.TC002, undefined);            // stale TC002 state dropped
-      await assert.rejects(push1(sd, dead, cfg), /^Error: TC001 OFFLINE \| /);
+      assert.equal(sd.pushCache.TC002, undefined);
+      await assert.rejects(check(sd), /^Error: TC001 OFFLINE \| /);
     });
 
     test('both clocks failing are reported together', async () => {
       const dead = mockHttp(() => { throw unreachable(); });
       const sd = { pushHealth: { TC001: { streak: 2 }, TC002: { streak: 2 } } };
       await push1(sd, dead);
-      await assert.rejects(push2(sd, dead), (e) => /TC001 OFFLINE \|.* \|\| TC002 OFFLINE \|/.test(e.message));
+      await push2(sd, dead);
+      await assert.rejects(check(sd), (e) => /TC001 OFFLINE \|.* \|\| TC002 OFFLINE \|/.test(e.message));
+    });
+
+    test('Check Clock Health stays quiet below the threshold', async () => {
+      const sd = { pushHealth: { TC001: { streak: 2, kind: 'OFFLINE', detail: 'x' } } };
+      await check(sd);
     });
 
     describe('unchanged payloads', () => {

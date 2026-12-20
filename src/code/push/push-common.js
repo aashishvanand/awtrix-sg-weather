@@ -18,17 +18,22 @@
 //   (pushHealth.<clock>): a run with any failed push extends that clock's
 //   failure streak, a run whose pushes all succeed resets it, and a run that
 //   sent nothing (all unchanged) leaves it alone.
-// - After ALERT_AFTER_RUNS failed runs in a row (15 min), the workflow
-//   fails with a short "<CLOCK> OFFLINE | ..." / "<CLOCK> PUSH ERR | ..."
-//   message so the error workflow shows it on whichever clock still works.
-//   That check runs only in the last push node of the run, so it never
-//   stops the other clock from being updated.
+// - After ALERT_AFTER_RUNS failed runs in a row (15 min), the last node of
+//   the run, Check Clock Health, fails with a short
+//   "<CLOCK> OFFLINE | ..." / "<CLOCK> PUSH ERR | ..." message so the error
+//   workflow shows it on whichever clock still works. These nodes never
+//   throw: a Code node that throws doesn't get its static-data changes
+//   saved, so throwing here would discard this clock's pushHealth/pushCache
+//   (and, for the TC002 node, the other clock's, while the TC001 alert is
+//   what's throwing). They only record the outcome; Check Clock Health
+//   always runs after them and raises the alert.
+// - A clock left unset in Config (CLOCK2_IP is optional) is not pushed to,
+//   keeps no state and never alerts.
 //
 // Upstream data problems are reported separately: Build Payloads fails
 // with "WEATHER STALE | ..." when it has nothing to push.
 const TIMEOUT_MS = 5000;
 const RETRY_DELAY_MS = 1000;
-const ALERT_AFTER_RUNS = 3;
 // The schedule trigger's interval. An unchanged payload is re-sent early
 // enough that the clock's copy outlives one missed run (see maxUnchangedMs).
 const RUN_INTERVAL_MS = 5 * 60 * 1000;
@@ -41,9 +46,7 @@ const cfg = $('Config (edit per location)').first().json;
 const str = (v) => String(v == null ? '' : v).trim();
 const isUnset = (v) => str(v) === '' || /^YOUR_/i.test(str(v));
 const host = str(cfg[HOST_FIELD]);
-const clock2Enabled = !isUnset(cfg.CLOCK2_IP);
-// Only the last push node of the run raises alerts (see above).
-const CHECKS_ALERTS = IS_LAST_PUSH_NODE(clock2Enabled);
+const clockEnabled = !isUnset(cfg[HOST_FIELD]);
 const now = Date.now();
 
 const statusOf = (e) => (e && ((e.response && e.response.status) || e.httpCode || e.statusCode)) || null;
@@ -94,10 +97,22 @@ async function pushOnce(app, payload) {
 
 const staticData = $getWorkflowStaticData('global');
 if (!staticData.pushCache) staticData.pushCache = {};
+const input = $input.all();
+
+// A clock that's switched off in Config must not be pushed to, keep state
+// or keep alerting. (Only CLOCK2_IP can be blank; Build Payload TC002 emits
+// a skip item so this node still runs and clears the old state.)
+if (!clockEnabled) {
+  delete staticData.pushCache[CLOCK];
+  if (staticData.pushHealth) delete staticData.pushHealth[CLOCK];
+  return PASS_THROUGH
+    ? input.map((entry, i) => ({ json: entry.json, pairedItem: { item: i } }))
+    : [{ json: { app: null, ok: true, skipped: true, error: 'clock not configured' } }];
+}
+
 let sent = staticData.pushCache[CLOCK];
 if (!sent || sent.host !== host) sent = staticData.pushCache[CLOCK] = { host, apps: {} };
 
-const input = $input.all();
 const results = [];
 let unreachable = null;
 for (const entry of input) {
@@ -137,18 +152,8 @@ if (failed.length) {
 } else if (attempted.length) {
   staticData.pushHealth[CLOCK] = { streak: 0, lastOkAt: new Date(now).toISOString() };
 }
-// A clock that's been switched off in Config must not keep alerting.
-if (!clock2Enabled) {
-  delete staticData.pushHealth.TC002;
-  delete staticData.pushCache.TC002;
-}
-
-if (CHECKS_ALERTS) {
-  const alerts = Object.entries(staticData.pushHealth)
-    .filter(([, h]) => h && h.streak >= ALERT_AFTER_RUNS)
-    .map(([name, h]) => `${name} ${h.kind} | ${h.detail}, ${h.streak} runs in a row`);
-  if (alerts.length) throw new Error(alerts.join(' || '));
-}
+// The alert for a streak (if any) is raised by Check Clock Health, the last
+// node of the run, so this node's static-data changes are always saved.
 
 return PASS_THROUGH
   ? input.map((entry, i) => ({ json: entry.json, pairedItem: { item: i } }))
