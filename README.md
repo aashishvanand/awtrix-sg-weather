@@ -69,7 +69,7 @@ The web UI at `http://<CLOCK_IP>` is where icons, apps, and settings live.
 
 | | Minimum | Known good | Notes |
 |---|---|---|---|
-| AWTRIX NG, TC001 | 1.2.2 | not yet recorded | Pushed-app API with `lifetimeMs`, `durationMs`, string `textCase` |
+| AWTRIX NG, TC001 | 1.2.2 | 1.3.0 (Dec 2026) | Pushed-app API with `lifetimeMs`, `durationMs`, string `textCase` |
 | AWTRIX NG, TC002 | 1.2.2 | 1.3.0 (Dec 2026) | Adds the 52×16 `layout` payload and `data:` icon URLs |
 | Stock Ulanzi, TC002 | any (legacy) | — | `POST /api/custom` only; see [the legacy notes](#tc002-on-the-stock-ulanzi-firmware) |
 
