@@ -511,7 +511,9 @@ The pushed-app API rejects unknown keys and validates enums strictly:
 ### Second clock (TC002)
 
 Setting `CLOCK2_IP` (leave it blank to skip — `Build Payload TC002` then emits
-nothing and the TC002 branch ends there) also pushes every app to a second
+a skip item so `Push to Clock 2 (TC002)` clears any stale TC002 state without
+sending HTTP requests and the run still reaches `Check Clock Health`) also
+pushes every app to a second
 clock, a Ulanzi TC002 (52×16 panel), right after the TC001. There are two
 versions of the workflow, one per TC002 firmware. Import the one that matches
 yours; the TC001 side is identical in both.
