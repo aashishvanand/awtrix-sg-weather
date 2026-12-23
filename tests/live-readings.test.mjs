@@ -44,6 +44,18 @@ for (const v of VARIANTS) {
       assert.deepEqual(json.errors, [{ short: 'WEATHER API DOWN', detail: 'temperature: timeout' }]);
     });
 
+    test('a port in a network error is not taken for an HTTP status', async () => {
+      for (const message of ['connect ECONNREFUSED 203.0.113.1:443', 'connect ETIMEDOUT 203.0.113.1:443']) {
+        const { plan, json } = await readings(failed(null, message), HUM, { temperature: TEMP });
+        assert.deepEqual(plan.map((p) => p.source), ['temperature'], message);
+        assert.deepEqual(json.temperature, TEMP.data);
+      }
+      for (const message of ['401 - {"code":1}', 'Request failed with status code 403', 'HTTP 404: x']) {
+        assert.deepEqual((await readings(failed(null, message), HUM)).plan, [{ retry: false }], message);
+      }
+      assert.equal((await readings(failed(null, '503 - busy'), HUM, { temperature: TEMP })).plan[0].retry, true);
+    });
+
     test('a rejected key is not retried and is named', async () => {
       const { plan, json } = await readings(failed(401, 'Authorization failed'), failed(403, 'Forbidden'));
       assert.deepEqual(plan, [{ retry: false }]);
@@ -76,7 +88,7 @@ for (const v of VARIANTS) {
       await runNode(wf, 'Push to Clock', { nodes, input, staticData, http, now });
       assert.deepEqual(http.calls.map((c) => c.url.split('/').pop()), ['current_weather', 'weather_forecast', 'aqi']);
       assert.equal(JSON.parse(http.calls[0].body).text, '--°C 70%');
-      await assert.rejects(runNode(wf, 'Check Clock Health', { nodes, staticData }),
+      await assert.rejects(runNode(wf, 'Check Clock Health', { nodes: { ...nodes, 'Build Payloads': input }, staticData }),
         /^Error: TC002 OFFLINE \| x.* \|\| WEATHER API DOWN \| temperature: HTTP 503/);
     });
   });

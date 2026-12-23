@@ -25,7 +25,10 @@ const alerts = Object.entries(health)
 // A temperature or humidity request that failed on both tries is reported
 // here too, after the cards that could still be built have been pushed.
 // Key errors come first: they need someone to act.
-const liveErrors = $('Resolve Live Readings').first().json.errors || [];
+// With no weather data at all, Build Payloads' alert already includes them.
+const noData = $('Build Payloads').first().json.alert;
+if (noData) alerts.push(noData);
+const liveErrors = noData ? [] : $('Resolve Live Readings').first().json.errors || [];
 for (const short of ['WEATHER API KEY ERR', 'WEATHER API DOWN']) {
   const details = liveErrors.filter((e) => e.short === short).map((e) => e.detail);
   if (details.length) alerts.push(`${short} | ${details.join('; ')}`);

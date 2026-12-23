@@ -127,7 +127,7 @@ const built = $input.all().map((entry, i) => {
   const out = buildOne(entry.json);
   out.pairedItem = { item: i };
   return out;
-});
+}).filter((b) => b.json.app);   // drops Build Payloads' alert item
 const present = new Set(built.map((b) => b.json.app));
 
 // Build Payloads omits an app when it's outside its time window

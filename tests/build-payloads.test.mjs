@@ -43,10 +43,16 @@ for (const v of VARIANTS) {
       assert.ok(out.weather_forecast && out.aqi);
     });
 
-    test('fails with a WEATHER STALE message when no core app can be built', async () => {
-      await assert.rejects(
-        run(readingsResp([]), readingsResp([]), slow({ forecast: null, pm25: null, fetchErrors: ['pm25: timeout'] })),
-        /^Error: WEATHER STALE \| .*pm25: timeout/);
+    const alertOf = async (...args) => {
+      const [first, ...rest] = (await run(...args)).map((i) => i.json);
+      assert.equal(first.app, null);
+      assert.ok(rest.every((i) => !CORE.includes(i.app)));
+      return first.alert;
+    };
+
+    test('raises a WEATHER STALE alert when no core app can be built', async () => {
+      assert.match(await alertOf(readingsResp([]), readingsResp([]), slow({ forecast: null, pm25: null, fetchErrors: ['pm25: timeout'] })),
+        /^WEATHER STALE \| .*pm25: timeout/);
     });
 
     test('every app has a lifetime; core apps 17 min', async () => {
@@ -110,8 +116,8 @@ for (const v of VARIANTS) {
       assert.equal(out.current_weather.text, '--°C 70%');
       out = byApp(await run(oneSet({ S_NEAR: 30 }, undefined), oneSet({ S_NEAR: 70 }, 'not a date')));
       assert.equal(out.current_weather.text, '30°C 70%');
-      await assert.rejects(run(oneSet({ S_NEAR: 30 }, old(31)), readingsResp([]), slow({ forecast: null, pm25: null })),
-        /^Error: WEATHER STALE \| .*temperature: newest reading is 31 min old/);
+      assert.match(await alertOf(oneSet({ S_NEAR: 30 }, old(31)), readingsResp([]), slow({ forecast: null, pm25: null })),
+        /^WEATHER STALE \| .*temperature: newest reading is 31 min old/);
     });
 
     test('a failed request still leaves the other cards; with nothing left the API problem is named', async () => {
@@ -120,8 +126,8 @@ for (const v of VARIANTS) {
       const out = byApp(await run(none, oneSet({ S_NEAR: 70 }), slow(), sgTime('12:00'), errors));
       assert.equal(out.current_weather.text, '--°C 70%');
       assert.ok(out.weather_forecast && out.aqi);
-      await assert.rejects(run(none, none, slow({ forecast: null, pm25: null }), sgTime('12:00'), errors),
-        /^Error: WEATHER API KEY ERR \| .*temperature: HTTP 401/);
+      assert.match(await alertOf(none, none, slow({ forecast: null, pm25: null }), sgTime('12:00'), errors),
+        /^WEATHER API KEY ERR \| .*temperature: HTTP 401/);
     });
 
     test('forecast window formats, from timestamps and from the text', async () => {

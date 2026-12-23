@@ -221,7 +221,8 @@ const weatherPayload = (temp != null || hum != null)
   : null;
 
 // Never outlives its own window, so the clock drops it when the window ends
-// even if no newer forecast arrives.
+// even if no newer forecast arrives. The push nodes shorten the lifetime again
+// to `expiresAt` right before sending, as a slow clock can hold up the run.
 const forecastEndsInMs = slow.forecast ? Date.parse(slow.forecast.end) - Date.now() : NaN;
 const forecastLifetimeMs = Number.isFinite(forecastEndsInMs)
   ? Math.min(CORE_LIFETIME_MS, Math.max(1000, forecastEndsInMs))
@@ -327,11 +328,17 @@ if (sgNowMin >= sunsetMin || sgNowMin < sunriseMin) {
 
 // Push whatever could be built. Missing data skips only its own app (the
 // clock keeps showing that app's last state until its lifetime runs out,
-// at most CORE_LIFETIME_MS), but if none of the three
-// core apps could be built, fail the run so the error workflow fires.
+// at most CORE_LIFETIME_MS). If none of the three core apps could be built,
+// the first item carries an `alert` instead of an app: Check Clock Health
+// fails the run with it, so the error workflow fires. Throwing here would
+// stop the stock-firmware TC002, which has no lifetimes, from being cleared.
 const items = [];
 if (weatherPayload) items.push({ json: { app: 'current_weather', payload: weatherPayload } });
-if (forecastPayload) items.push({ json: { app: 'weather_forecast', payload: forecastPayload } });
+if (forecastPayload) {
+  const json = { app: 'weather_forecast', payload: forecastPayload };
+  if (Number.isFinite(forecastEndsInMs)) json.expiresAt = Date.now() + forecastEndsInMs;
+  items.push({ json });
+}
 if (aqiPayload) items.push({ json: { app: 'aqi', payload: aqiPayload } });
 if (!items.length) {
   const liveErrors = live.errors || [];
@@ -341,7 +348,7 @@ if (!items.length) {
   // A failed temperature / humidity request names the cause better.
   const keyError = liveErrors.find((e) => e.short === 'WEATHER API KEY ERR');
   const short = (keyError || liveErrors[0] || { short: 'WEATHER STALE' }).short;
-  throw new Error(`${short} | No temperature, humidity, forecast or PM2.5 data available${why ? ` (${why})` : ''}`);
+  items.push({ json: { app: null, alert: `${short} | No temperature, humidity, forecast or PM2.5 data available${why ? ` (${why})` : ''}` } });
 }
 if (sunPayload) items.push({ json: { app: 'sunrise_sunset', payload: sunPayload } });
 if (moonPayload) items.push({ json: { app: 'moon_phase', payload: moonPayload } });

@@ -56,7 +56,10 @@ function readCode(rel, seen = []) {
 
 export function buildWorkflow({ src = 'workflow.json', name, tc002 = '', config = PLACEHOLDER_CONFIG, credentialId = 'YOUR_CREDENTIAL_ID' }) {
   const wf = JSON.parse(fs.readFileSync(path.join(SRC, src), 'utf8'));
-  wf.name = name;
+  // Configured values go in after the marker check: a password may start with
+  // "@", and must never end up in the error message.
+  const fill = [() => { wf.name = name; }];
+  wf.name = '';
   for (const node of wf.nodes) {
     const p = node.parameters;
     if (typeof p.jsCode === 'string' && p.jsCode.startsWith('@code ')) {
@@ -64,14 +67,17 @@ export function buildWorkflow({ src = 'workflow.json', name, tc002 = '', config 
     }
     const fields = p.assignments && CONFIG_MARKERS[p.assignments.assignments];
     if (fields) {
-      p.assignments.assignments = fields.map((f) => ({ name: f, type: 'string', value: String(config[f] ?? '') }));
+      p.assignments.assignments = [];
+      fill.push(() => { p.assignments.assignments = fields.map((f) => ({ name: f, type: 'string', value: String(config[f] ?? '') })); });
     }
     if (node.credentials === '@credential') {
-      node.credentials = { httpHeaderAuth: { id: credentialId, name: CREDENTIAL_NAME } };
+      node.credentials = null;
+      fill.push(() => { node.credentials = { httpHeaderAuth: { id: credentialId, name: CREDENTIAL_NAME } }; });
     }
   }
   const left = JSON.stringify(wf).match(/"@[a-z]+[^"]*"/);
   if (left) throw new Error(`unfilled marker ${left[0]} in src/${src}`);
+  for (const f of fill) f();
   return wf;
 }
 

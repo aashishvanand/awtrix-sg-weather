@@ -34,8 +34,9 @@
 // - A clock left unset in Config (CLOCK2_IP is optional) is not pushed to,
 //   keeps no state and never alerts.
 //
-// Upstream data problems are reported separately: Build Payloads fails
-// with "WEATHER STALE | ..." when it has nothing to push.
+// Upstream data problems are reported separately: with no weather data,
+// Build Payloads emits an item without an app, which is skipped here, and
+// Check Clock Health raises its "WEATHER STALE | ..." alert.
 const TIMEOUT_MS = 5000;
 const RETRY_DELAY_MS = 1000;
 const MAX_RETRY_DELAY_MS = 5000;
@@ -97,12 +98,20 @@ function maxUnchangedMs(payload) {
   return lifetime - 2 * RUN_INTERVAL_MS + SKIP_SLACK_MS;
 }
 
-async function pushOnce(app, payload) {
+// `expiresAt` (epoch ms, optional): the card must be gone by then, so its
+// lifetime is cut to what is left at each try, and it isn't sent once passed.
+async function pushOnce(app, payload, expiresAt) {
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt) await sleep(retryDelayMs(lastErr));
+    const leftMs = expiresAt ? expiresAt - Date.now() : Infinity;
+    if (leftMs <= 0) {
+      if (attempt) break;                      // still report the failed first try
+      return { ok: true, notSent: true };
+    }
+    const body = leftMs < payload.lifetimeMs ? { ...payload, lifetimeMs: leftMs } : payload;
     try {
-      const req = request(host, app, payload);
+      const req = request(host, app, body);
       await this.helpers.httpRequest({ ...req, headers: { ...req.headers, ...authHeaders }, timeout: TIMEOUT_MS });
       return { ok: true };
     } catch (e) {
@@ -136,6 +145,10 @@ let unreachable = null;
 for (const entry of input) {
   const app = entry.json.app;
   const payload = entry.json[PAYLOAD_FIELD];
+  if (!app) {
+    results.push({ app: null, ok: true, notSent: true });
+    continue;
+  }
   if (unreachable) {
     results.push({ app, ok: false, skipped: true, error: 'clock unreachable' });
     continue;
@@ -146,9 +159,9 @@ for (const entry of input) {
     results.push({ app, ok: true, unchanged: true });
     continue;
   }
-  const r = await pushOnce.call(this, app, payload);
+  const r = await pushOnce.call(this, app, payload, entry.json.expiresAt);
   results.push({ app, ...r });
-  if (r.ok) sent.apps[app] = { fp, at: now };
+  if (r.ok && !r.notSent) sent.apps[app] = { fp, at: now };
   else delete sent.apps[app];
   if (!r.ok && r.unreachable) unreachable = r.error;
 }
@@ -161,7 +174,7 @@ if (unreachable) sent.apps = {};
 if (!staticData.pushHealth) staticData.pushHealth = {};
 const prev = staticData.pushHealth[CLOCK] || { streak: 0 };
 const failed = results.filter((r) => !r.ok);
-const attempted = results.filter((r) => !r.unchanged);
+const attempted = results.filter((r) => !r.unchanged && !r.notSent);
 if (failed.length) {
   const reason = unreachable
     ? { kind: 'OFFLINE', detail: `unreachable at ${host} (${unreachable})` }

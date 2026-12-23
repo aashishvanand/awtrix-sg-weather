@@ -14,7 +14,10 @@ function readLive(live, resp) {
   if (resp && resp.error && !resp.data) {
     const e = resp.error;
     const msg = String(e.message || e.description || (typeof e === 'string' ? e : 'request failed')).slice(0, 160);
-    const status = Number(e.httpCode || e.status || e.statusCode || (msg.match(/\b([45]\d\d)\b/) || [])[1]) || null;
+    // From the text only where it is clearly a status ("401 - ...", "status
+    // code 503"): "connect ECONNREFUSED 203.0.113.1:443" has none.
+    const inText = msg.match(/^([45]\d\d)\b(?!\.)|\b(?:HTTP|status(?: code)?)[ :]*([45]\d\d)\b/i) || [];
+    const status = Number(e.httpCode || e.status || e.statusCode || inText[1] || inText[2]) || null;
     return { error: status && !msg.includes(String(status)) ? `HTTP ${status}: ${msg}` : msg, status };
   }
   const data = resp && resp.data;

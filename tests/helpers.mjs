@@ -25,11 +25,13 @@ export function nodeCode(wf, name) {
   return node.parameters.jsCode;
 }
 
-// Fixed "now" for Date.now() / new Date(); explicit dates still work.
-function fakeDate(nowMs) {
+// "now" for Date.now() / new Date(): fixed, or a function for a clock that
+// moves during the run. Explicit dates still work.
+function fakeDate(now) {
+  const read = typeof now === 'function' ? now : () => now;
   return class FakeDate extends Date {
-    constructor(...args) { if (args.length) super(...args); else super(nowMs); }
-    static now() { return nowMs; }
+    constructor(...args) { if (args.length) super(...args); else super(read()); }
+    static now() { return read(); }
   };
 }
 

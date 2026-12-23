@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, VARIANTS, loadWorkflow, nodeCode } from './helpers.mjs';
-import { outputs, CREDENTIAL_NAME } from '../scripts/build.mjs';
+import { buildWorkflow, outputs, CREDENTIAL_NAME } from '../scripts/build.mjs';
 
 const jsonFiles = fs.readdirSync(ROOT).filter((f) => f.endsWith('.json'));
 const PUBLISHED = ['n8n_weather_workflow.json', 'n8n_weather_workflow.ulanzi-firmware.json', 'n8n_weather_error_workflow.json'];
@@ -71,6 +71,15 @@ test('shared Code nodes are identical across variants', () => {
 test('generated workflows are up to date with src/ (npm run build)', () => {
   for (const { file, text } of outputs()) {
     assert.equal(fs.readFileSync(path.join(ROOT, file), 'utf8'), text, `${file} is stale: run npm run build`);
+  }
+});
+
+test('configured values starting with "@" are kept as they are', () => {
+  const login = { CLOCK_USER: '@admin', CLOCK_PASS: '@example', CLOCK2_USER: '@two', CLOCK2_PASS: '@pass' };
+  for (const src of ['workflow.json', 'error-workflow.json']) {
+    const wf = buildWorkflow({ src, name: 'x', tc002: 'tc002-ng', config: login });
+    const cfg = wf.nodes.find((n) => n.name === 'Config (edit per location)').parameters.assignments.assignments;
+    for (const [k, value] of Object.entries(login)) assert.equal(cfg.find((a) => a.name === k).value, value);
   }
 });
 

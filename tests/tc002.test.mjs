@@ -36,6 +36,12 @@ for (const v of VARIANTS) {
     });
 
     if (v.firmware === 'ng') {
+      test('the forecast deadline is passed on, outside the payload', async () => {
+        const [{ json }] = await run([{ ...upstream[0], app: 'weather_forecast', expiresAt: 123 }]);
+        assert.equal(json.expiresAt, 123);
+        assert.equal(json.tc002Payload.expiresAt, undefined);
+      });
+
       test('52x16 layout, 15 s, lifetime copied', async () => {
         const out = byApp(await run(upstream), 'tc002Payload');
         assert.deepEqual(Object.keys(out).sort(), ['aqi', 'current_weather']);

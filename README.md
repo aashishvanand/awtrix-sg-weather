@@ -377,8 +377,10 @@ straight to `Resolve Slow Data`, so no request is made at all.
   next-closest one, and a malformed USNO rise/set time falls back to the fixed
   times instead of producing `NaN`.
 - **Fail loudly only when nothing is left.** If none of `current_weather`,
-  `weather_forecast`, or `aqi` can be built, `Build Payloads` throws, listing
-  the fetch errors and any readings that were too old.
+  `weather_forecast`, or `aqi` can be built, the run fails in `Check Clock
+  Health`, listing the fetch errors and any readings that were too old. It
+  fails there, not in `Build Payloads`, so that a TC002 on the stock firmware
+  still gets its old cards cleared.
 - **Timeouts and retries.** The temperature and humidity fetches time out
   after 10 s and retry once, 2 s later; the cached-source calls time out after 10 s and
   fall back to the cache instead of retrying; each clock push times out after
