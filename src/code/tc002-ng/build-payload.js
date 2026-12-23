@@ -27,7 +27,7 @@ if (!clock2Ip || /^YOUR_/i.test(clock2Ip)) return [{ json: { skip: 'CLOCK2_IP is
 // 8000 for the TC001): up to five apps rotate in ~75 s instead of 2.5 min
 // at the old 30 s. If a long scrolling line (e.g. a moon phase name) doesn't
 // finish in time, raise it. lifetimeMs is copied from upstream, so every card
-// (15 min for the core apps, ~6 min for sunrise_sunset / moon_phase) expires
+// (17 min for the core apps, 12 min for sunrise_sunset / moon_phase) expires
 // on its own once Build Payloads stops emitting it, same as on the TC001.
 const TC002_DURATION_MS = 15000;
 

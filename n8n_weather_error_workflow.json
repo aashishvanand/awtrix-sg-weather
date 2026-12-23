@@ -17,16 +17,34 @@
         "assignments": {
           "assignments": [
             {
-              "id": "14601ea8-b4a6-4d7e-9545-9aad6a7e5d1f",
               "name": "CLOCK_IP",
               "type": "string",
               "value": "YOUR_CLOCK_IP"
             },
             {
-              "id": "f178a348-9f3b-45a7-b6f3-9c73dd48c9f5",
               "name": "CLOCK2_IP",
               "type": "string",
               "value": "YOUR_CLOCK2_IP"
+            },
+            {
+              "name": "CLOCK_USER",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "name": "CLOCK_PASS",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "name": "CLOCK2_USER",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "name": "CLOCK2_PASS",
+              "type": "string",
+              "value": ""
             }
           ]
         },
@@ -43,7 +61,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Turns an n8n error event into a short card on the clocks. Uses the same\n// pushed-app API as the weather apps, so it needs no extra notification\n// service. lifetimeMs makes the card expire on its own: every failed run\n// (each 5 min while the problem lasts) re-pushes it and resets the timer,\n// so it disappears within LIFETIME_MS of the weather workflow recovering.\n//\n// The card goes to both clocks, so \"TC001 OFFLINE\" still shows up on the\n// TC002 and vice versa. The TC002 card is a 52x16 AWTRIX NG layout; leave\n// CLOCK2_IP blank here if your TC002 runs the stock Ulanzi firmware.\n//\n// On-clock text is kept short; the full error stays in the n8n execution.\n// Errors thrown by the weather workflow as \"<SHORT> | <detail>\" (joined\n// with \" || \" when there are several) show only the <SHORT> parts. Others\n// are mapped by the node that failed.\nconst LIFETIME_MS = 15 * 60 * 1000;\n\nconst cfg = $('Config (edit per location)').first().json;\nconst ev = $('Error Trigger').first().json;\nconst exec = ev.execution || {};\nconst err = exec.error || (ev.trigger && ev.trigger.error) || {};\nconst node = String(exec.lastNodeExecuted || (err.node && err.node.name) || '');\nconst message = String(err.message || '');\n\nfunction shortText() {\n  const tagged = message.split(' || ')\n    .map((part) => part.match(/^([A-Z0-9][A-Z0-9 .]{1,30}?) \\| /))\n    .filter(Boolean)\n    .map((m) => m[1]);\n  if (tagged.length) return tagged.join(' / ');\n  if (node === 'Validate Config') return 'WEATHER CONFIG ERR';\n  if (/^Fetch /.test(node)) {\n    // A missing, deleted or unreadable \"data.gov.sg API key\" credential.\n    if (/credential/i.test(message)) return 'WEATHER API KEY ERR';\n    const status = err.httpCode || (message.match(/\\b([45]\\d\\d)\\b/) || [])[1];\n    if (status == 401 || status == 403) return 'WEATHER API KEY ERR';\n    return 'WEATHER API DOWN';\n  }\n  return 'WEATHER ERR';\n}\n\nconst text = shortText().toUpperCase();\nconst str = (v) => String(v == null ? '' : v).trim();\nconst isUnset = (v) => str(v) === '' || /^YOUR_/i.test(str(v));\n\nconst items = [];\nif (!isUnset(cfg.CLOCK_IP)) {\n  items.push({\n    clock: 'TC001',\n    url: `http://${str(cfg.CLOCK_IP)}/api/v1/apps/pushed/weather_error`,\n    body: { text, durationMs: 10000, textCase: 'upper', lifetimeMs: LIFETIME_MS },\n  });\n}\nif (!isUnset(cfg.CLOCK2_IP)) {\n  items.push({\n    clock: 'TC002',\n    url: `http://${str(cfg.CLOCK2_IP)}/api/v1/apps/pushed/weather_error`,\n    body: {\n      durationMs: 10000,\n      lifetimeMs: LIFETIME_MS,\n      layout: { version: 1, regions: [{ id: 'text', box: [0, 0, 52, 16], text, color: '#FF5050' }] },\n    },\n  });\n}\nreturn items.map((json) => ({ json }));\n"
+        "jsCode": "// Turns an n8n error event into a short card on the clocks. Uses the same\n// pushed-app API as the weather apps, so it needs no extra notification\n// service. lifetimeMs makes the card expire on its own: every failed run\n// (each 5 min while the problem lasts) re-pushes it and resets the timer,\n// so it disappears within LIFETIME_MS of the weather workflow recovering.\n//\n// The card goes to both clocks, so \"TC001 OFFLINE\" still shows up on the\n// TC002 and vice versa. The TC002 card is a 52x16 AWTRIX NG layout; leave\n// CLOCK2_IP blank here if your TC002 runs the stock Ulanzi firmware.\n//\n// On-clock text is kept short; the full error stays in the n8n execution.\n// Errors thrown by the weather workflow as \"<SHORT> | <detail>\" (joined\n// with \" || \" when there are several) show only the <SHORT> parts. Others\n// are mapped by the node that failed.\nconst LIFETIME_MS = 15 * 60 * 1000;\n\nconst cfg = $('Config (edit per location)').first().json;\nconst ev = $('Error Trigger').first().json;\nconst exec = ev.execution || {};\nconst err = exec.error || (ev.trigger && ev.trigger.error) || {};\nconst node = String(exec.lastNodeExecuted || (err.node && err.node.name) || '');\nconst message = String(err.message || '');\n\nfunction shortText() {\n  const tagged = message.split(' || ')\n    .map((part) => part.match(/^([A-Z0-9][A-Z0-9 .]{1,30}?) \\| /))\n    .filter(Boolean)\n    .map((m) => m[1]);\n  if (tagged.length) return tagged.join(' / ');\n  if (node === 'Validate Config') return 'WEATHER CONFIG ERR';\n  if (/^Fetch /.test(node)) {\n    // A missing, deleted or unreadable \"data.gov.sg API key\" credential.\n    if (/credential/i.test(message)) return 'WEATHER API KEY ERR';\n    const status = err.httpCode || (message.match(/\\b([45]\\d\\d)\\b/) || [])[1];\n    if (status == 401 || status == 403) return 'WEATHER API KEY ERR';\n    return 'WEATHER API DOWN';\n  }\n  return 'WEATHER ERR';\n}\n\nconst text = shortText().toUpperCase();\nconst str = (v) => String(v == null ? '' : v).trim();\nconst isUnset = (v) => str(v) === '' || /^YOUR_/i.test(str(v));\n\n// Same optional web login as the weather workflow (HTTP Basic auth).\nfunction headers(user, pass) {\n  const h = { 'Content-Type': 'application/json' };\n  if (str(user)) h.Authorization = `Basic ${Buffer.from(`${str(user)}:${pass ?? ''}`).toString('base64')}`;\n  return h;\n}\n\nconst items = [];\nif (!isUnset(cfg.CLOCK_IP)) {\n  items.push({\n    clock: 'TC001',\n    headers: headers(cfg.CLOCK_USER, cfg.CLOCK_PASS),\n    url: `http://${str(cfg.CLOCK_IP)}/api/v1/apps/pushed/weather_error`,\n    body: { text, durationMs: 10000, textCase: 'upper', lifetimeMs: LIFETIME_MS },\n  });\n}\nif (!isUnset(cfg.CLOCK2_IP)) {\n  items.push({\n    clock: 'TC002',\n    headers: headers(cfg.CLOCK2_USER, cfg.CLOCK2_PASS),\n    url: `http://${str(cfg.CLOCK2_IP)}/api/v1/apps/pushed/weather_error`,\n    body: {\n      durationMs: 10000,\n      lifetimeMs: LIFETIME_MS,\n      layout: { version: 1, regions: [{ id: 'text', box: [0, 0, 52, 16], text, color: '#FF5050' }] },\n    },\n  });\n}\nreturn items.map((json) => ({ json }));"
       },
       "id": "213190da-d145-4c5e-bcd5-dcdfe5c7bb2a",
       "name": "Build Error Card",
@@ -59,14 +77,8 @@
         "method": "PUT",
         "url": "={{ $json.url }}",
         "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Content-Type",
-              "value": "application/json"
-            }
-          ]
-        },
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{ JSON.stringify($json.headers) }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($json.body) }}",

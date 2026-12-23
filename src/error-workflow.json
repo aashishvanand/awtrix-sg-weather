@@ -1,0 +1,98 @@
+{
+  "name": "Ulanzi - SG Weather (errors)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "ebae6031-b6ba-41d4-8155-7b9a10f5d165",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [-600, 0]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": "@clock-config"
+        },
+        "options": {}
+      },
+      "id": "89aac04d-8f15-4ce7-9065-f76496f058d3",
+      "name": "Config (edit per location)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-400, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "@code build-error-card.js"
+      },
+      "id": "213190da-d145-4c5e-bcd5-dcdfe5c7bb2a",
+      "name": "Build Error Card",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-200, 0]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{ JSON.stringify($json.headers) }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "3a4af75e-fe2a-42de-a203-8e5f1c5e9914",
+      "name": "Push Error to Clock",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [0, 0],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config (edit per location)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config (edit per location)": {
+      "main": [
+        [
+          {
+            "node": "Build Error Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Card": {
+      "main": [
+        [
+          {
+            "node": "Push Error to Clock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false
+  }
+}

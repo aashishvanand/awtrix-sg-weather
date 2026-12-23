@@ -4,7 +4,11 @@
 // node swallows its own errors), and the run needs one dead clock not to
 // block the other.
 //
-// - Each push retries once after RETRY_DELAY_MS.
+// - A push that got no response, a 429 or a 5xx is retried once, after the
+//   clock's Retry-After (a busy AWTRIX NG sends 503 with 2 s) or
+//   RETRY_DELAY_MS. Other errors (401, 422) would only fail again.
+// - If the clock's web login is set in Config (CLOCK_USER / CLOCK_PASS, or
+//   CLOCK2_USER / CLOCK2_PASS), it's sent as HTTP Basic auth.
 // - If a push gets no HTTP response at all (refused / timed out / no route)
 //   on both tries, the clock is treated as unreachable and its remaining
 //   apps are skipped, so a powered-off clock costs ~11 s, not ~55 s.
@@ -34,6 +38,7 @@
 // with "WEATHER STALE | ..." when it has nothing to push.
 const TIMEOUT_MS = 5000;
 const RETRY_DELAY_MS = 1000;
+const MAX_RETRY_DELAY_MS = 5000;
 // The schedule trigger's interval. An unchanged payload is re-sent early
 // enough that the clock's copy outlives one missed run (see maxUnchangedMs).
 const RUN_INTERVAL_MS = 5 * 60 * 1000;
@@ -49,12 +54,23 @@ const host = str(cfg[HOST_FIELD]);
 const clockEnabled = !isUnset(cfg[HOST_FIELD]);
 const now = Date.now();
 
+const loginUser = str(cfg[HOST_FIELD.replace(/_IP$/, '_USER')]);
+const loginPass = String(cfg[HOST_FIELD.replace(/_IP$/, '_PASS')] ?? '');
+const authHeaders = loginUser
+  ? { Authorization: `Basic ${Buffer.from(`${loginUser}:${loginPass}`).toString('base64')}` }
+  : {};
+
 const statusOf = (e) => (e && ((e.response && e.response.status) || e.httpCode || e.statusCode)) || null;
 const describe = (e) => {
   const status = statusOf(e);
   const msg = str((e && (e.message || e.code)) || e).slice(0, 120);
   return status ? `HTTP ${status}: ${msg}` : msg;
 };
+const canRetry = (e) => { const s = Number(statusOf(e)); return !s || s === 429 || s >= 500; };
+function retryDelayMs(e) {
+  const seconds = Number(e && e.response && e.response.headers && e.response.headers['retry-after']);
+  return seconds > 0 ? Math.min(seconds * 1000, MAX_RETRY_DELAY_MS) : RETRY_DELAY_MS;
+}
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // FNV-1a over the serialized payload (plus its length): a cheap fingerprint
@@ -72,8 +88,8 @@ function fingerprint(payload) {
 
 // How long an unchanged payload may go without being re-sent. The clock
 // drops an app lifetimeMs after its last push, so the re-send has to land
-// with one spare run in hand: with the 15-min core lifetime that is every
-// other run (skip at +5 min, re-send at +10), and the ~6-min
+// with one spare run in hand: with the 17-min core lifetime that is every
+// other run (skip at +5 min, re-send at +10), and the 12-min
 // sunrise_sunset / moon_phase lifetime is never skipped.
 function maxUnchangedMs(payload) {
   const lifetime = payload && Number(payload.lifetimeMs);
@@ -84,12 +100,14 @@ function maxUnchangedMs(payload) {
 async function pushOnce(app, payload) {
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt) await sleep(RETRY_DELAY_MS);
+    if (attempt) await sleep(retryDelayMs(lastErr));
     try {
-      await this.helpers.httpRequest({ ...request(host, app, payload), timeout: TIMEOUT_MS });
+      const req = request(host, app, payload);
+      await this.helpers.httpRequest({ ...req, headers: { ...req.headers, ...authHeaders }, timeout: TIMEOUT_MS });
       return { ok: true };
     } catch (e) {
       lastErr = e;
+      if (!canRetry(e)) break;
     }
   }
   return { ok: false, unreachable: !statusOf(lastErr), error: describe(lastErr) };

@@ -19,6 +19,14 @@ for (const v of VARIANTS) {
         /^Error: Config \(edit per location\): HOME_LAT must be .*; CLOCK_IP must be/);
     });
 
+    test('a clock login needs both halves, and is never echoed', async () => {
+      await run(config({ CLOCK_USER: 'admin', CLOCK_PASS: 's3cret', CLOCK2_USER: '', CLOCK2_PASS: '' }));
+      await assert.rejects(run(config({ CLOCK_PASS: 's3cret' })),
+        (e) => /CLOCK_USER and CLOCK_PASS must both be set/.test(e.message) && !e.message.includes('s3cret'));
+      await assert.rejects(run(config({ CLOCK2_USER: 'admin' })), /CLOCK2_USER and CLOCK2_PASS must both be set/);
+      await assert.rejects(run(config({ CLOCK_USER: 'a:b', CLOCK_PASS: 'x' })), /must not contain a colon/);
+    });
+
     test('refuses an API key left in Config', async () => {
       await assert.rejects(run(config({ DATA_GOV_SG_API_KEY: 'v2:abc' })), /DATA_GOV_SG_API_KEY must not be in Config/);
       await run(config({ DATA_GOV_SG_API_KEY: 'YOUR_DATA_GOV_SG_API_KEY' }));

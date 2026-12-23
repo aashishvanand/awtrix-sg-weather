@@ -44,6 +44,17 @@ for (const file of FILES) {
       assert.deepEqual(out[1].body.layout.regions[0].box, [0, 0, 52, 16]);
     });
 
+    test('sends each clock its web login, if set', async () => {
+      const ev = event('Build Payloads', 'WEATHER STALE | x');
+      const headers = async (cfg) => (await card(ev, cfg)).map((o) => o.json.headers);
+      const plain = { 'Content-Type': 'application/json' };
+      assert.deepEqual(await headers({ ...CFG, CLOCK2_USER: '' }), [plain, plain]);
+      assert.deepEqual(await headers({ ...CFG, CLOCK2_USER: 'admin', CLOCK2_PASS: 'pw' }),
+        [plain, { ...plain, Authorization: `Basic ${Buffer.from('admin:pw').toString('base64')}` }]);
+      const push = wf.nodes.find((n) => n.name === 'Push Error to Clock').parameters;
+      assert.equal(push.jsonHeaders, '={{ JSON.stringify($json.headers) }}');
+    });
+
     test('blank CLOCK2_IP pushes to the TC001 only', async () => {
       const out = await card(event('Build Payloads', 'WEATHER STALE | x'), { CLOCK_IP: '192.168.1.10', CLOCK2_IP: 'YOUR_CLOCK2_IP' });
       assert.equal(out.length, 1);

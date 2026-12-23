@@ -42,10 +42,10 @@ export function mockHttp(handler) {
 }
 
 export const unreachable = () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
-export const httpError = (status) =>
-  Object.assign(new Error(`Request failed with status code ${status}`), { response: { status } });
+export const httpError = (status, headers = {}) =>
+  Object.assign(new Error(`Request failed with status code ${status}`), { response: { status, headers } });
 
-export async function runNode(wf, name, { nodes = {}, input = [], staticData = {}, http, now = Date.now() } = {}) {
+export async function runNode(wf, name, { nodes = {}, input = [], staticData = {}, http, now = Date.now(), sleeps = [] } = {}) {
   const src = nodeCode(wf, name);
   const ref = (n) => {
     if (!(n in nodes)) throw new Error(`test didn't provide node "${n}"`);
@@ -55,7 +55,7 @@ export async function runNode(wf, name, { nodes = {}, input = [], staticData = {
   const $input = { first: () => ({ json: input[0] }), all: () => input.map((json) => ({ json })) };
   const fn = new Function('$', '$input', '$getWorkflowStaticData', 'Date', 'setTimeout',
     `return (async () => {\n${src}\n})();`);
-  const instantTimeout = (cb) => { setImmediate(cb); return 0; };
+  const instantTimeout = (cb, ms) => { sleeps.push(ms); setImmediate(cb); return 0; };
   return fn.call({ helpers: { httpRequest: http || mockHttp(() => { throw new Error('unexpected HTTP call'); }) } },
     ref, $input, () => staticData, fakeDate(now), instantTimeout);
 }
@@ -85,13 +85,12 @@ export const ASTRO = {
   sundata: [{ phen: 'Rise', time: '07:01' }, { phen: 'Set', time: '19:10' }],
 };
 export const slow = (over = {}) => ({
-  forecast: { forecast: 'Cloudy', validPeriodText: '5.00 pm to 7.00 pm' }, pm25: 12, astro: ASTRO, fetchErrors: [], ...over,
+  forecast: { forecast: 'Cloudy', validPeriodText: '5.00 pm to 7.00 pm', start: null, end: null }, pm25: 12, astro: ASTRO, fetchErrors: [], ...over,
 });
 
-export const buildNodes = (temp, hum, cfg = config()) => ({
+export const buildNodes = (temp, hum, errors = [], cfg = config()) => ({
   'Config (edit per location)': cfg,
-  'Fetch Air Temperature (data.gov.sg)': temp,
-  'Fetch Relative Humidity (data.gov.sg)': hum,
+  'Resolve Live Readings': { temperature: temp.data ?? null, humidity: hum.data ?? null, errors },
 });
 
 export const byApp = (items, field = 'payload') =>

@@ -80,6 +80,12 @@ function buildOne(item) {
     if (words.length === 3 && words[1] === 'MOON') {
       line1 = `${words[0]} ${words[1]}`;
       line2 = words[2];
+    } else if (item.app === 'weather_forecast' && words.length === 2 && words[1].length > 8 && words[1].includes('-')) {
+      // "NEXT 11:30AM-1:30PM": too long for one ~8-character line and there's
+      // no scrolling, so the window takes both: "11:30AM-"/"1:30PM".
+      const cut = words[1].indexOf('-') + 1;
+      line1 = words[1].slice(0, cut);
+      line2 = words[1].slice(cut);
     } else {
       line1 = words[0] || '';
       line2 = words.length > 1 ? words[words.length - 1] : '';

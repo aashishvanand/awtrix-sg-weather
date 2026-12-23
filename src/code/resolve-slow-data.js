@@ -14,7 +14,9 @@
 //
 // Each part is refreshed independently: if one call fails (USNO is the
 // slowest and flakiest), that part's previous value keeps being served for
-// up to STALE_MS. After that it becomes null, and Build Payloads skips the
+// until it is STALE_MS old, counted from the source's own timestamp (or the
+// fetch, if it has none). A forecast also ends with its window. After that
+// the part becomes null, and Build Payloads skips the
 // matching app (or uses its local sun/moon fallback) instead of the whole
 // run failing.
 const cfg = $('Config (edit per location)').first().json;
@@ -68,8 +70,19 @@ function newestItem(items) {
   return best;
 }
 
+// data.gov.sg can keep answering 200 with an old item: refuse it, so it's
+// reported as a fetch error and never cached as fresh. An item without a
+// usable timestamp is accepted. Returns the item's time, or null.
+function itemTime(name, item) {
+  const t = Date.parse(item.timestamp);
+  if (!Number.isFinite(t)) return null;
+  if (now - t >= STALE_MS) throw new Error(`${name}: newest item is ${Math.round((now - t) / 60000)} min old`);
+  return t;
+}
+
 const sgDate = new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
+// Each returns { value, dataAt }; dataAt is null when the source gives no time.
 const PICK = {
   // data.gov.sg 2-hour forecast, per named area -> nearest area's condition.
   forecast(resp) {
@@ -83,7 +96,13 @@ const PICK = {
       .filter(f => loc[f.area])
       .map(f => ({ ...loc[f.area], value: f.forecast })));
     if (forecast == null) throw new Error('two-hr-forecast: no area matched');
-    return { forecast, validPeriodText: (item.valid_period && item.valid_period.text) || '' };
+    const period = item.valid_period || {};
+    const dataAt = itemTime('two-hr-forecast', item);
+    if (Date.parse(period.end) <= now) throw new Error('two-hr-forecast: window already over');
+    return {
+      value: { forecast, validPeriodText: period.text || '', start: period.start || null, end: period.end || null },
+      dataAt,
+    };
   },
   // data.gov.sg PM2.5, per region (north/south/east/west/central) -> nearest.
   pm25(resp) {
@@ -93,10 +112,10 @@ const PICK = {
     if (!readings || !Array.isArray(d.regionMetadata)) throw new Error('pm25: empty response');
     const loc = Object.fromEntries(d.regionMetadata.map(r => [r.name, r.labelLocation]));
     const value = nearest(Object.entries(readings)
-      .filter(([name]) => loc[name])
+      .filter(([name, v]) => loc[name] && v != null && v !== '' && Number.isFinite(Number(v)))
       .map(([name, v]) => ({ ...loc[name], value: v })));
     if (value == null) throw new Error('pm25: no region matched');
-    return value;
+    return { value, dataAt: itemTime('pm25', item) };
   },
   // USNO (US Naval Observatory) - free, no API key - gives the current named
   // moon phase (curphase) plus today's sun rise/set times (sundata, SG local
@@ -104,14 +123,14 @@ const PICK = {
   astro(resp) {
     const d = resp && resp.properties && resp.properties.data;
     if (!d) throw new Error('USNO: response has no properties.data');
-    return {
+    return { dataAt: null, value: {
       curphase: d.curphase || null,
       closestphase: d.closestphase ? { phase: d.closestphase.phase } : null,
       fracillum: d.fracillum || null,
       sundata: (d.sundata || [])
         .filter(p => p.phen === 'Rise' || p.phen === 'Set')
         .map(p => ({ phen: p.phen, time: p.time })),
-    };
+    } };
   },
 };
 
@@ -142,7 +161,8 @@ planned.forEach((p, i) => {
 
 // USNO: due when missing, older than REFRESH_MS, or cached for a different
 // SG day. lat/lon are validated numbers, so nothing can be injected into
-// the query string.
+// the query string. They're rounded to one decimal (~11 km): that keeps the
+// times right to within a minute without sharing the exact home address.
 const astroEntry = cache.astro;
 if (!astroEntry || !(now - astroEntry.at < REFRESH_MS) || astroEntry.date !== sgDate) {
   let resp = null;
@@ -150,7 +170,7 @@ if (!astroEntry || !(now - astroEntry.at < REFRESH_MS) || astroEntry.date !== sg
   try {
     resp = await this.helpers.httpRequest({
       method: 'GET',
-      url: `https://aa.usno.navy.mil/api/rstt/oneday?date=${sgDate}&coords=${lat},${lon}&tz=8`,
+      url: `https://aa.usno.navy.mil/api/rstt/oneday?date=${sgDate}&coords=${lat.toFixed(1)},${lon.toFixed(1)}&tz=8`,
       json: true,
       timeout: TIMEOUT_MS,
     });
@@ -166,15 +186,21 @@ if (!astroEntry || !(now - astroEntry.at < REFRESH_MS) || astroEntry.date !== sg
 const fetchErrors = [];
 for (const [key, get] of outcomes) {
   try {
-    cache[key] = { at: now, value: get() };
+    cache[key] = { at: now, ...get() };
     if (key === 'astro') cache[key].date = sgDate;
   } catch (e) {
     fetchErrors.push(`${key}: ${(e && e.message) || e}`);
   }
 }
 
-// Serve each part while it's younger than STALE_MS, else null.
-const usable = (key) => (cache[key] && now - cache[key].at < STALE_MS ? cache[key].value : null);
+// Serve each part while it's younger than STALE_MS (and, for the forecast,
+// its window isn't over), else null.
+function usable(key) {
+  const entry = cache[key];
+  if (!entry || !(now - (entry.dataAt ?? entry.at) < STALE_MS)) return null;
+  if (key === 'forecast' && entry.value && Date.parse(entry.value.end) <= now) return null;
+  return entry.value;
+}
 
 return [{ json: {
   forecast: usable('forecast'),
