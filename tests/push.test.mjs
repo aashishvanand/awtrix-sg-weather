@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { VARIANTS, loadWorkflow, runNode, mockHttp, unreachable, httpError, config } from './helpers.mjs';
+import { VARIANTS, loadWorkflow, runNode, mockHttp, unreachable, httpError, config, buildNodes, oneSet, slow } from './helpers.mjs';
 
 const PAYLOADS = [
   { app: 'current_weather', payload: { text: 'A' }, tc002Payload: { durationMs: 1 } },
@@ -15,7 +15,7 @@ for (const v of VARIANTS) {
       runNode(wf, 'Push to Clock', { nodes: { 'Config (edit per location)': cfg }, input, staticData: sd, http, now });
     const push2 = (sd, http, cfg = config(), { input = PAYLOADS, now } = {}) =>
       runNode(wf, 'Push to Clock 2 (TC002)', { nodes: { 'Config (edit per location)': cfg }, input, staticData: sd, http, now });
-    const check = (sd) => runNode(wf, 'Check Clock Health', { staticData: sd });
+    const check = (sd, errors = [], built = PAYLOADS) => runNode(wf, 'Check Clock Health', { nodes: { 'Resolve Live Readings': { errors }, 'Build Payloads': built }, staticData: sd });
 
     test('TC001: PUTs each app and passes the payloads through', async () => {
       const sd = {};
@@ -67,9 +67,93 @@ for (const v of VARIANTS) {
       const http = mockHttp(({ url }) => { if (url.includes('weather_forecast')) throw httpError(422); return {}; });
       const sd = {};
       await push1(sd, http, config({ CLOCK2_IP: '' }));
-      assert.equal(http.calls.length, 4);
+      assert.equal(http.calls.length, 3);                      // a 422 isn't retried
       assert.equal(sd.pushHealth.TC001.kind, 'PUSH ERR');
       assert.match(sd.pushHealth.TC001.detail, /weather_forecast: HTTP 422/);
+    });
+
+    test('only no response, 429 and 5xx are retried; Retry-After is honoured, capped', async () => {
+      const tries = async (err) => {
+        const sleeps = [];
+        const http = mockHttp(() => { throw err; });
+        await runNode(wf, 'Push to Clock', { nodes: { 'Config (edit per location)': config() }, input: PAYLOADS.slice(0, 1), http, sleeps });
+        return [http.calls.length, ...sleeps];
+      };
+      assert.deepEqual(await tries(httpError(401)), [1]);
+      assert.deepEqual(await tries(httpError(422)), [1]);
+      assert.deepEqual(await tries(httpError(500)), [2, 1000]);
+      assert.deepEqual(await tries(httpError(429)), [2, 1000]);
+      assert.deepEqual(await tries(unreachable()), [2, 1000]);
+      assert.deepEqual(await tries(httpError(503, { 'retry-after': '2' })), [2, 2000]);
+      assert.deepEqual(await tries(httpError(503, { 'retry-after': '600' })), [2, 5000]);
+    });
+
+    test('web login: each clock gets its own, and none when blank', async () => {
+      const auth = async (push, cfg) => {
+        const http = mockHttp(() => ({}));
+        await push({}, http, config(cfg));
+        return http.calls[0].headers;
+      };
+      const basic = (s) => `Basic ${Buffer.from(s).toString('base64')}`;
+      const cfg = { CLOCK_USER: 'admin', CLOCK_PASS: ' p:ss ', CLOCK2_USER: 'two', CLOCK2_PASS: 'x' };
+      assert.deepEqual(await auth(push1, cfg), { 'Content-Type': 'application/json', Authorization: basic('admin: p:ss ') });
+      assert.equal((await auth(push2, cfg)).Authorization, basic('two:x'));
+      assert.deepEqual(await auth(push1, { CLOCK_USER: '', CLOCK_PASS: '' }), { 'Content-Type': 'application/json' });
+      assert.deepEqual(await auth(push2, {}), { 'Content-Type': 'application/json' });
+    });
+
+    test('Check Clock Health reports failed readings, with any clock alert', async () => {
+      const down = { short: 'WEATHER API DOWN', detail: 'temperature: timeout' };
+      const key = { short: 'WEATHER API KEY ERR', detail: 'humidity: HTTP 401: x' };
+      await assert.rejects(check({}, [down]), /^Error: WEATHER API DOWN \| temperature: timeout$/);
+      await assert.rejects(check({ pushHealth: { TC001: { streak: 3, kind: 'OFFLINE', detail: 'x' } } }, [down, key]),
+        /^Error: TC001 OFFLINE \| .* \|\| WEATHER API KEY ERR \| humidity.* \|\| WEATHER API DOWN \| temperature/);
+    });
+
+    test('no weather data: old cards are cleared or left to expire, then the run fails once', async () => {
+      const now = Date.parse('2026-12-06T12:00:00+08:00');
+      const cfg = { 'Config (edit per location)': config() };
+      const errors = [{ short: 'WEATHER API DOWN', detail: 'temperature: timeout' }];
+      const built = (await runNode(wf, 'Build Payloads', {
+        nodes: buildNodes({}, {}, errors), input: [slow({ forecast: null, pm25: null })], now,
+      })).map((i) => i.json);
+      assert.deepEqual(built.map((b) => b.app), [null]);
+      const sd = { pushHealth: { TC001: { streak: 2 }, TC002: { streak: 2 } } };
+      const http = mockHttp(() => ({}));
+      const passed = (await push1(sd, http, config(), { input: built, now })).map((i) => i.json);
+      assert.equal(http.calls.length, 0);
+      const input = (await runNode(wf, 'Build Payload TC002', { nodes: cfg, input: passed })).map((i) => i.json);
+      const out = await push2(sd, http, config(), { input, now });
+      assert.ok(out.length > 0, 'Check Clock Health must still run');
+      assert.equal(http.calls.length, v.firmware === 'stock' ? 5 : 0);
+      assert.ok(http.calls.every((c) => c.body === '{}'));
+      assert.equal(sd.pushHealth.TC001.streak, 2);             // nothing sent: no news
+      await assert.rejects(check(sd, errors, built), (e) => e.message.split('WEATHER API DOWN').length === 2);
+    });
+
+    test('a card with a deadline never outlives it, however slow the clock', async () => {
+      const T0 = Date.parse('2026-12-06T13:29:55+08:00');
+      const card = { text: 'F', lifetimeMs: 17 * 60000 };
+      const input = [{ app: 'weather_forecast', payload: card, tc002Payload: card, expiresAt: T0 + 5000 }];
+      for (const push of [push1, push2]) {
+        let t = T0;
+        let http = mockHttp(() => { t += 2000; if (http.calls.length === 1) throw unreachable(); return {}; });
+        await push({}, http, config(), { input, now: () => t });
+        assert.deepEqual(http.calls.map((c) => JSON.parse(c.body).lifetimeMs), [5000, 3000]);
+
+        t = T0 + 5000;                                         // already over: not sent, no news
+        http = mockHttp(() => ({}));
+        const sd = {};
+        await push(sd, http, config(), { input, now: () => t });
+        assert.equal(http.calls.length, 0);
+        assert.deepEqual(sd.pushHealth, {});
+
+        t = T0;                                                // over by the retry: still a failure
+        http = mockHttp(() => { t += 5000; throw unreachable(); });
+        await push(sd, http, config(), { input, now: () => t });
+        assert.equal(http.calls.length, 1);
+        assert.equal(Object.values(sd.pushHealth)[0].streak, 1);
+      }
     });
 
     test('success resets the streak', async () => {
@@ -139,15 +223,43 @@ for (const v of VARIANTS) {
       await check(sd);
     });
 
+    test('no card expires when one run is missed', async () => {
+      const START = Date.parse('2026-12-06T20:00:00+08:00');   // sunset window and moon both on
+      const fields = [[push1, 'payload']];
+      if (v.firmware === 'ng') fields.push([push2, 'tc002Payload']);
+      for (const [push, field] of fields) {
+        for (let missed = 1; missed <= 6; missed++) {
+          const sd = {};
+          const expires = {};
+          for (let run = 0; run <= 8; run++) {
+            if (run === missed) continue;
+            const now = START + run * 5 * 60000 + (run % 2) * 30000;  // up to 30 s of jitter
+            for (const [app, at] of Object.entries(expires)) assert.ok(at > now, `${app} expired (missed run ${missed})`);
+            let input = (await runNode(wf, 'Build Payloads', {
+              nodes: buildNodes(oneSet({ S_NEAR: 30 }, new Date(now).toISOString()), oneSet({ S_NEAR: 70 }, new Date(now).toISOString())),
+              input: [slow()], now,
+            })).map((i) => i.json);
+            assert.equal(input.length, 5);
+            if (field === 'tc002Payload') {
+              input = (await runNode(wf, 'Build Payload TC002', { nodes: { 'Config (edit per location)': config() }, input })).map((i) => i.json);
+            }
+            const http = mockHttp(({ url, body }) => { expires[url.split('/').pop()] = now + JSON.parse(body).lifetimeMs; return {}; });
+            await push(sd, http, config(), { input, now });
+          }
+          assert.equal(Object.keys(expires).length, 5);
+        }
+      }
+    });
+
     describe('unchanged payloads', () => {
       const T0 = Date.parse('2026-12-06T12:00:00+08:00');
       const MIN = 60 * 1000;
-      const core = (text) => ({ app: 'current_weather', payload: { text, lifetimeMs: 15 * MIN }, tc002Payload: { text, lifetimeMs: 15 * MIN } });
-      const short = { app: 'moon_phase', payload: { text: 'M', lifetimeMs: 6 * MIN }, tc002Payload: { text: 'M', lifetimeMs: 6 * MIN } };
+      const core = (text) => ({ app: 'current_weather', payload: { text, lifetimeMs: 17 * MIN }, tc002Payload: { text, lifetimeMs: 17 * MIN } });
+      const short = { app: 'moon_phase', payload: { text: 'M', lifetimeMs: 12 * MIN }, tc002Payload: { text: 'M', lifetimeMs: 12 * MIN } };
       const noLifetime = { app: 'aqi', payload: { text: 'P' }, tc002Payload: {} };
       const apps = (http) => http.calls.map((c) => decodeURIComponent(c.url.match(/(?:pushed\/|name=)([^/?&]+)$/)[1]));
 
-      test('15-min lifetime: sent every other run; 6-min lifetime: every run', async () => {
+      test('17-min lifetime: sent every other run; 12-min lifetime: every run', async () => {
         const sd = {};
         const input = [core('A'), short];
         const sentAt = [];
@@ -196,7 +308,8 @@ for (const v of VARIANTS) {
         const sd = {};
         const input = [core('A'), { ...core('B'), app: 'weather_forecast' }];
         await push1(sd, mockHttp(() => ({})), config(), { input, now: T0 });
-        await push1(sd, mockHttp(() => { throw unreachable(); }), config(), { input, now: T0 + 5 * MIN });
+        await push1(sd, mockHttp(() => { throw unreachable(); }), config(),
+          { input: [core('changed'), input[1]], now: T0 + 5 * MIN });   // a changed card, so the clock is contacted
         const http = mockHttp(() => ({}));
         await push1(sd, http, config(), { input, now: T0 + 6 * MIN });
         assert.equal(http.calls.length, 2);

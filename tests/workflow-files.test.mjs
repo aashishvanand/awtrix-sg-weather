@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, VARIANTS, loadWorkflow, nodeCode } from './helpers.mjs';
-import { outputs, CREDENTIAL_NAME } from '../scripts/build.mjs';
+import { buildWorkflow, outputs, CREDENTIAL_NAME } from '../scripts/build.mjs';
 
 const jsonFiles = fs.readdirSync(ROOT).filter((f) => f.endsWith('.json'));
 const PUBLISHED = ['n8n_weather_workflow.json', 'n8n_weather_workflow.ulanzi-firmware.json', 'n8n_weather_error_workflow.json'];
@@ -36,7 +36,13 @@ test('workflow wiring: push to TC001, then build + push TC002', () => {
       for (const out of c.main) for (const t of out) assert.ok(names.has(t.node), `${v.file}: ${from} -> ${t.node}`);
     }
     const next = (n) => wf.connections[n].main[0].map((t) => t.node);
-    assert.deepEqual(next('Fetch Relative Humidity (data.gov.sg)'), ['Plan Slow Fetches']);
+    assert.deepEqual(next('Fetch Air Temperature (data.gov.sg)'), ['Fetch Relative Humidity (data.gov.sg)']);
+    assert.deepEqual(next('Fetch Relative Humidity (data.gov.sg)'), ['Plan Live Retries']);
+    assert.deepEqual(next('Plan Live Retries'), ['Anything to Retry?']);
+    assert.deepEqual(wf.connections['Anything to Retry?'].main.map((out) => out.map((t) => t.node)),
+      [['Retry Live Readings (data.gov.sg)'], ['Resolve Live Readings']]);
+    assert.deepEqual(next('Retry Live Readings (data.gov.sg)'), ['Resolve Live Readings']);
+    assert.deepEqual(next('Resolve Live Readings'), ['Plan Slow Fetches']);
     assert.deepEqual(next('Plan Slow Fetches'), ['Anything to Fetch?']);
     assert.deepEqual(wf.connections['Anything to Fetch?'].main.map((out) => out.map((t) => t.node)),
       [['Fetch Forecast/PM2.5 (data.gov.sg)'], ['Resolve Slow Data (cached 30min)']]);
@@ -68,12 +74,22 @@ test('generated workflows are up to date with src/ (npm run build)', () => {
   }
 });
 
+test('configured values starting with "@" are kept as they are', () => {
+  const login = { CLOCK_USER: '@admin', CLOCK_PASS: '@example', CLOCK2_USER: '@two', CLOCK2_PASS: '@pass' };
+  for (const src of ['workflow.json', 'error-workflow.json']) {
+    const wf = buildWorkflow({ src, name: 'x', tc002: 'tc002-ng', config: login });
+    const cfg = wf.nodes.find((n) => n.name === 'Config (edit per location)').parameters.assignments.assignments;
+    for (const [k, value] of Object.entries(login)) assert.equal(cfg.find((a) => a.name === k).value, value);
+  }
+});
+
 test('the data.gov.sg key is only ever sent by the credential, and only to data.gov.sg', () => {
   for (const v of VARIANTS) {
     const wf = loadWorkflow(v.file);
     const keyed = wf.nodes.filter((n) => n.credentials);
     assert.deepEqual(keyed.map((n) => n.name).sort(), [
       'Fetch Air Temperature (data.gov.sg)', 'Fetch Forecast/PM2.5 (data.gov.sg)', 'Fetch Relative Humidity (data.gov.sg)',
+      'Retry Live Readings (data.gov.sg)',
     ], v.file);
     for (const n of keyed) {
       assert.equal(n.parameters.authentication, 'genericCredentialType', `${v.file}: ${n.name}`);
@@ -85,7 +101,7 @@ test('the data.gov.sg key is only ever sent by the credential, and only to data.
     assert.doesNotMatch(raw, /x-api-key"/i, `${v.file}: hand-built key header`);
     const config = wf.nodes.find((n) => n.name === 'Config (edit per location)').parameters.assignments.assignments;
     assert.ok(!config.some((a) => a.name === 'DATA_GOV_SG_API_KEY'), `${v.file}: key field in Config`);
-    // The slow fetch continues on error so Resolve Slow Data can fall back to the cache.
-    assert.equal(wf.nodes.find((n) => n.name === 'Fetch Forecast/PM2.5 (data.gov.sg)').onError, 'continueRegularOutput');
+    // Every fetch continues on error, so one failing never stops the run.
+    for (const n of keyed) assert.equal(n.onError, 'continueRegularOutput', `${v.file}: ${n.name}`);
   }
 });

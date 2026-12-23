@@ -14,6 +14,19 @@ for (const v of VARIANTS) {
     const wf = loadWorkflow(v.file);
     const run = (input, cfg = config()) => runNode(wf, NODE, { nodes: { 'Config (edit per location)': cfg }, input });
 
+    test('forecast windows split over two lines without losing a time', async () => {
+      const lines = async (text) => {
+        const p = byApp(await run([{ app: 'weather_forecast', payload: { text, icon: '53384' } }]), 'tc002Payload').weather_forecast;
+        return v.firmware === 'ng' ? p.layout.regions.slice(1).map((r) => r.text) : p.text.map((t) => t.content);
+      };
+      const ng = v.firmware === 'ng';
+      assert.deepEqual(await lines('NEXT 5-7PM'), ['NEXT', '5-7PM']);
+      assert.deepEqual(await lines('NEXT 12-2AM'), ['NEXT', '12-2AM']);
+      assert.deepEqual(await lines('NEXT 12-2PM'), ['NEXT', '12-2PM']);
+      assert.deepEqual(await lines('NEXT 5:30-7:30PM'), ng ? ['NEXT', '5:30-7:30PM'] : ['5:30-', '7:30PM']);
+      assert.deepEqual(await lines('NEXT 11:30AM-1:30PM'), ng ? ['NEXT', '11:30AM-1:30PM'] : ['11:30AM-', '1:30PM']);
+    });
+
     test('blank or placeholder CLOCK2_IP emits one skip item', async () => {
       for (const cfg of [config({ CLOCK2_IP: '' }), config({ CLOCK2_IP: 'YOUR_CLOCK2_IP' })]) {
         const out = await run(upstream, cfg);
@@ -23,6 +36,12 @@ for (const v of VARIANTS) {
     });
 
     if (v.firmware === 'ng') {
+      test('the forecast deadline is passed on, outside the payload', async () => {
+        const [{ json }] = await run([{ ...upstream[0], app: 'weather_forecast', expiresAt: 123 }]);
+        assert.equal(json.expiresAt, 123);
+        assert.equal(json.tc002Payload.expiresAt, undefined);
+      });
+
       test('52x16 layout, 15 s, lifetime copied', async () => {
         const out = byApp(await run(upstream), 'tc002Payload');
         assert.deepEqual(Object.keys(out).sort(), ['aqi', 'current_weather']);

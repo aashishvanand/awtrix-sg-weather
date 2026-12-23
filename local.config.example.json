@@ -1,12 +1,16 @@
 {
-  "_readme": "Copy to local.config.json (gitignored) and run npm run build to generate n8n_weather_workflow.local.json. The data.gov.sg API key does not go here: it lives in the n8n credential named \"data.gov.sg API key\". credentialId is that credential's ID in your n8n (optional: the editor matches the credential by name on import).",
+  "_readme": "Copy to local.config.json (gitignored) and run npm run build to generate n8n_weather_workflow.local.json and n8n_weather_error_workflow.local.json. CLOCK_USER / CLOCK_PASS and CLOCK2_USER / CLOCK2_PASS are the clocks' web logins, blank if off. The data.gov.sg API key does not go here: it lives in the n8n credential named \"data.gov.sg API key\". credentialId is that credential's ID in your n8n (optional: the editor matches the credential by name on import).",
   "variant": "ng",
   "name": "AWTRIX - Live Weather",
   "config": {
     "HOME_LAT": "1.3521",
     "HOME_LON": "103.8198",
     "CLOCK_IP": "192.168.1.50",
-    "CLOCK2_IP": ""
+    "CLOCK2_IP": "",
+    "CLOCK_USER": "",
+    "CLOCK_PASS": "",
+    "CLOCK2_USER": "",
+    "CLOCK2_PASS": ""
   },
   "credentialId": ""
 }

@@ -27,7 +27,7 @@ if (!clock2Ip || /^YOUR_/i.test(clock2Ip)) return [{ json: { skip: 'CLOCK2_IP is
 // 8000 for the TC001): up to five apps rotate in ~75 s instead of 2.5 min
 // at the old 30 s. If a long scrolling line (e.g. a moon phase name) doesn't
 // finish in time, raise it. lifetimeMs is copied from upstream, so every card
-// (15 min for the core apps, ~6 min for sunrise_sunset / moon_phase) expires
+// (17 min for the core apps, 12 min for sunrise_sunset / moon_phase) expires
 // on its own once Build Payloads stops emitting it, same as on the TC001.
 const TC002_DURATION_MS = 15000;
 
@@ -36,6 +36,7 @@ const LINE1_BOX = [18, 0, 34, 8];
 const LINE2_BOX = [18, 8, 34, 8];
 
 function buildOne(item) {
+  if (!item.app) return { json: { app: null } };   // Build Payloads' alert item
   const iconId = item.payload && item.payload.icon;
   const content = String((item.payload && item.payload.text) || '').toUpperCase();
   const icon = iconId && ICON16_B64[iconId];
@@ -68,7 +69,9 @@ function buildOne(item) {
   const tc002Payload = { durationMs: TC002_DURATION_MS, layout: { version: 1, regions } };
   if (item.payload && item.payload.lifetimeMs) tc002Payload.lifetimeMs = item.payload.lifetimeMs;
 
-  return { json: { app: item.app, tc002Payload } };
+  const json = { app: item.app, tc002Payload };
+  if (item.expiresAt) json.expiresAt = item.expiresAt;
+  return { json };
 }
 
 return $input.all().map((entry, i) => {

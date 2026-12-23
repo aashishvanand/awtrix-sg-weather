@@ -3,9 +3,8 @@
 // forecast / PM2.5 / USNO data arrive already resolved to the nearest
 // area/region by Resolve Slow Data; any of them can be null if that source has
 // been unreachable for longer than its stale-cache window.
-const cfg = $('Config (edit per location)').item.json;
-const tempResp = $('Fetch Air Temperature (data.gov.sg)').item.json.data;
-const humResp = $('Fetch Relative Humidity (data.gov.sg)').item.json.data;
+const cfg = $('Config (edit per location)').first().json;
+const live = $('Resolve Live Readings').first().json;
 const slow = $input.first().json;
 
 function haversineKm(lat1, lon1, lat2, lon2) {
@@ -32,12 +31,23 @@ function newestReadingSet(readings) {
   return best;
 }
 
-// Returns null (rather than throwing) when data.gov.sg sends an empty
-// reading set, so the app is skipped for this run. Stations reporting a
+// data.gov.sg can keep answering 200 with a stuck reading. A set older than
+// this counts as missing, so it is never shown as the current weather. A set
+// without a usable timestamp is accepted.
+const MAX_READING_AGE_MS = 30 * 60 * 1000;
+const staleReadings = [];
+
+// Returns null (rather than throwing) when data.gov.sg sends an empty or an
+// old reading set, so the app is skipped for this run. Stations reporting a
 // non-numeric value are ignored, so the next-closest station is used.
-function nearestReading(resp) {
+function nearestReading(source, resp) {
   const reading = resp && Array.isArray(resp.readings) && newestReadingSet(resp.readings);
   if (!reading || !Array.isArray(resp.stations)) return null;
+  const ageMs = Date.now() - Date.parse(reading.timestamp);
+  if (ageMs > MAX_READING_AGE_MS) {
+    staleReadings.push(`${source}: newest reading is ${Math.round(ageMs / 60000)} min old`);
+    return null;
+  }
   const stationsById = Object.fromEntries(resp.stations.map(s => [s.id, s.location]));
   const readings = reading.data;
   const withDist = readings
@@ -50,15 +60,40 @@ function nearestReading(resp) {
   return withDist.length ? withDist[0].value : null;
 }
 
-// Compacts a data.gov.sg valid_period string like
-// "5.00 pm to 7.00 pm" into "5-7PM" for the small clock display.
-function compactPeriod(text) {
-  const m = text.match(/(\d{1,2})[.:]\d{2}\s*(am|pm)\s*to\s*(\d{1,2})[.:]\d{2}\s*(am|pm)/i);
-  if (!m) return text.toUpperCase();
-  const [, h1, ap1, h2, ap2] = m;
-  return ap1.toLowerCase() === ap2.toLowerCase()
-    ? `${h1}-${h2}${ap2.toUpperCase()}`
-    : `${h1}${ap1.toUpperCase()}-${h2}${ap2.toUpperCase()}`;
+// Two SG minutes-past-midnight values -> "5-7PM", "5:30-7:30PM",
+// "11:30AM-1:30PM", "10PM-12AM" for the small clock display.
+function formatWindow(startMin, endMin) {
+  const part = (mins) => {
+    const h = Math.floor(mins / 60);
+    const mm = mins % 60;
+    return { time: `${h % 12 || 12}${mm ? `:${String(mm).padStart(2, '0')}` : ''}`, ap: h < 12 ? 'AM' : 'PM' };
+  };
+  const a = part(startMin);
+  const b = part(endMin);
+  return `${a.time}${a.ap === b.ap ? '' : a.ap}-${b.time}${b.ap}`;
+}
+
+// Parses one side of a valid_period text: "5.30 pm", "Midnight", "Midday".
+function textMinutes(s) {
+  if (/^midnight$/i.test(s)) return 0;
+  if (/^(midday|noon)$/i.test(s)) return 720;
+  const m = s.match(/^(\d{1,2})(?:[.:](\d{2}))?\s*(am|pm)$/i);
+  if (!m) return null;
+  return ((Number(m[1]) % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0)) * 60 + Number(m[2] || 0);
+}
+
+// The forecast's window, from its start / end timestamps. The text
+// ("5.30 pm to 7.30 pm") is the fallback, shown as is if it can't be parsed.
+function forecastWindow({ start, end, validPeriodText }) {
+  const sgMinutes = (iso) => {
+    const t = Date.parse(iso);
+    return Number.isFinite(t) ? Math.floor(t / 60000 + 480) % 1440 : null;
+  };
+  const text = String(validPeriodText || '');
+  let a = sgMinutes(start);
+  let b = sgMinutes(end);
+  if (a == null || b == null) [a, b] = text.split(/\s+to\s+/i).map((s) => textMinutes(s.trim()));
+  return a == null || b == null ? text.toUpperCase() : formatWindow(a, b);
 }
 
 // Maps data.gov.sg 2-hour forecast strings to AWTRIX icon IDs - added to
@@ -168,21 +203,32 @@ function pickIcon(text) {
 const forecastText = slow.forecast ? slow.forecast.forecast : null;
 const forecastIcon = forecastText ? pickIcon(forecastText) : DEFAULT_ICON;
 
-// Every core app carries a lifetime of 3 runs (15 min). Each run re-pushes
-// it, so it never expires while its data keeps arriving; when its source has
+// Every core app carries a lifetime of 3 runs plus 2 min of slack. An
+// unchanged card is re-sent every other run (see push-common.js), so it
+// survives one missed run without expiring; when its source has
 // been gone past the stale-cache window (or the workflow stops running) the
 // clock removes the card instead of showing old values forever.
-const CORE_LIFETIME_MS = 15 * 60 * 1000;
+const CORE_LIFETIME_MS = 17 * 60 * 1000;
+// The time-gated apps (sunrise_sunset, moon_phase) are re-sent every run:
+// 2 runs plus 2 min also survives one missed run.
+const GATED_LIFETIME_MS = 12 * 60 * 1000;
 
 const roundOrNull = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
-const temp = roundOrNull(nearestReading(tempResp));
-const hum = roundOrNull(nearestReading(humResp));
+const temp = roundOrNull(nearestReading('temperature', live.temperature));
+const hum = roundOrNull(nearestReading('humidity', live.humidity));
 const weatherPayload = (temp != null || hum != null)
   ? { text: `${temp ?? '--'}°C ${hum ?? '--'}%`, icon: forecastIcon, durationMs: 8000, textCase: 'upper', lifetimeMs: CORE_LIFETIME_MS }
   : null;
 
+// Never outlives its own window, so the clock drops it when the window ends
+// even if no newer forecast arrives. The push nodes shorten the lifetime again
+// to `expiresAt` right before sending, as a slow clock can hold up the run.
+const forecastEndsInMs = slow.forecast ? Date.parse(slow.forecast.end) - Date.now() : NaN;
+const forecastLifetimeMs = Number.isFinite(forecastEndsInMs)
+  ? Math.min(CORE_LIFETIME_MS, Math.max(1000, forecastEndsInMs))
+  : CORE_LIFETIME_MS;
 const forecastPayload = slow.forecast
-  ? { text: `NEXT ${compactPeriod(slow.forecast.validPeriodText)}`, icon: forecastIcon, durationMs: 8000, textCase: 'upper', lifetimeMs: CORE_LIFETIME_MS }
+  ? { text: `NEXT ${forecastWindow(slow.forecast)}`, icon: forecastIcon, durationMs: 8000, textCase: 'upper', lifetimeMs: forecastLifetimeMs }
   : null;
 
 // AWTRIX's "AQI" icon set - 12 severity tiers, also added manually via the
@@ -221,8 +267,8 @@ const aqiPayload = pm25 != null
 // `sun` app is only pushed within +/-2h of the next event; its text
 // shows the exact event time from USNO, e.g. "RISE 7:01AM" / "SET
 // 7:10PM". The `moon` app is only pushed at night (after sunset /
-// before sunrise). Both carry a short `lifetimeMs` so the clock removes
-// them a few minutes after their window closes and we stop re-pushing
+// before sunrise). Both carry a shorter `lifetimeMs` so the clock removes
+// them within 12 minutes of their window closes and we stop re-pushing
 // (the always-on apps use the longer CORE_LIFETIME_MS above).
 // Returns null for a missing or malformed "HH:MM" so the `??` fallbacks
 // below apply (a NaN would slip past `??`, which only catches null).
@@ -253,15 +299,14 @@ const sunriseMin = sunEventMinutes(slow.astro, 'Rise') ?? 421;  // 07:01 SG fall
 const sunsetMin = sunEventMinutes(slow.astro, 'Set') ?? 1150;   // 19:10 SG fallback
 
 // SG sunrise/sunset sit far from midnight, so a plain +/-2h check needs
-// no day-wrap handling. lifetimeMs 360000 (360s) > the 300s push interval, so one
-// missed run won't flap the app, but it clears ~6min after its window.
+// no day-wrap handling.
 const SUN_GATE_MIN = 120;
 
 let sunPayload = null;
 if (Math.abs(sgNowMin - sunriseMin) <= SUN_GATE_MIN) {
-  sunPayload = { text: `RISE ${sunTime(sunriseMin)}`, icon: '22588', durationMs: 8000, textCase: 'upper', lifetimeMs: 360000 };
+  sunPayload = { text: `RISE ${sunTime(sunriseMin)}`, icon: '22588', durationMs: 8000, textCase: 'upper', lifetimeMs: GATED_LIFETIME_MS };
 } else if (Math.abs(sgNowMin - sunsetMin) <= SUN_GATE_MIN) {
-  sunPayload = { text: `SET ${sunTime(sunsetMin)}`, icon: '12061', durationMs: 8000, textCase: 'upper', lifetimeMs: 360000 };
+  sunPayload = { text: `SET ${sunTime(sunsetMin)}`, icon: '12061', durationMs: 8000, textCase: 'upper', lifetimeMs: GATED_LIFETIME_MS };
 }
 
 // Moon phase app - night only (after sunset / before sunrise). Icon is the
@@ -277,23 +322,33 @@ if (sgNowMin >= sunsetMin || sgNowMin < sunriseMin) {
     icon: moonPhaseIcon(slow.astro, new Date()),
     durationMs: 8000,
     textCase: 'upper',
-    lifetimeMs: 360000,
+    lifetimeMs: GATED_LIFETIME_MS,
   };
 }
 
 // Push whatever could be built. Missing data skips only its own app (the
 // clock keeps showing that app's last state until its lifetime runs out,
-// at most CORE_LIFETIME_MS), but if none of the three
-// core apps could be built, fail the run so the error workflow fires.
+// at most CORE_LIFETIME_MS). If none of the three core apps could be built,
+// the first item carries an `alert` instead of an app: Check Clock Health
+// fails the run with it, so the error workflow fires. Throwing here would
+// stop the stock-firmware TC002, which has no lifetimes, from being cleared.
 const items = [];
 if (weatherPayload) items.push({ json: { app: 'current_weather', payload: weatherPayload } });
-if (forecastPayload) items.push({ json: { app: 'weather_forecast', payload: forecastPayload } });
+if (forecastPayload) {
+  const json = { app: 'weather_forecast', payload: forecastPayload };
+  if (Number.isFinite(forecastEndsInMs)) json.expiresAt = Date.now() + forecastEndsInMs;
+  items.push({ json });
+}
 if (aqiPayload) items.push({ json: { app: 'aqi', payload: aqiPayload } });
 if (!items.length) {
-  const why = (slow.fetchErrors || []).join('; ');
+  const liveErrors = live.errors || [];
+  const why = [...liveErrors.map((e) => e.detail), ...staleReadings, ...(slow.fetchErrors || [])].join('; ');
   // "<SHORT> | <detail>": the error workflow shows only the short part on
   // the clock; the detail stays in the n8n execution.
-  throw new Error(`WEATHER STALE | No temperature, humidity, forecast or PM2.5 data available${why ? ` (${why})` : ''}`);
+  // A failed temperature / humidity request names the cause better.
+  const keyError = liveErrors.find((e) => e.short === 'WEATHER API KEY ERR');
+  const short = (keyError || liveErrors[0] || { short: 'WEATHER STALE' }).short;
+  items.push({ json: { app: null, alert: `${short} | No temperature, humidity, forecast or PM2.5 data available${why ? ` (${why})` : ''}` } });
 }
 if (sunPayload) items.push({ json: { app: 'sunrise_sunset', payload: sunPayload } });
 if (moonPayload) items.push({ json: { app: 'moon_phase', payload: moonPayload } });

@@ -37,6 +37,14 @@ if (isUnset(cfg.CLOCK_IP) || !isValidHost(cfg.CLOCK_IP)) {
 if (!isUnset(cfg.CLOCK2_IP) && !isValidHost(cfg.CLOCK2_IP)) {
   problems.push(`CLOCK2_IP must be blank or an IPv4 address / hostname (got "${str(cfg.CLOCK2_IP)}")`);
 }
+// The clocks' web logins are optional, but need both halves. Never put the
+// values in the message: it ends up in the saved execution.
+for (const clock of ['CLOCK', 'CLOCK2']) {
+  const user = str(cfg[`${clock}_USER`]);
+  const pass = String(cfg[`${clock}_PASS`] ?? '');
+  if (!user !== !pass) problems.push(`${clock}_USER and ${clock}_PASS must both be set, or both be blank`);
+  if (user.includes(':')) problems.push(`${clock}_USER must not contain a colon`);
+}
 // The data.gov.sg key lives in an n8n credential, not in Config: anything
 // in Config is saved with the workflow and every failed execution. A key
 // left here from an older version of the workflow is refused.

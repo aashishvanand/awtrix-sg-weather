@@ -7,7 +7,7 @@
 // is fresh, which "Anything to Fetch?" routes straight to Resolve Slow Data.
 //
 // A source is due when it's missing from the cache or older than
-// REFRESH_MS. Keep REFRESH_MS in step with Resolve Slow Data.
+// REFRESH_MS, or when it's a forecast whose window is over. Keep REFRESH_MS in step with Resolve Slow Data.
 const REFRESH_MS = 30 * 60 * 1000;
 const now = Date.now();
 const cache = $getWorkflowStaticData('global').slowCache || {};
@@ -22,7 +22,8 @@ const SOURCES = [
 
 const due = SOURCES.filter(({ source }) => {
   const entry = cache[source];
-  return !entry || !(now - entry.at < REFRESH_MS);
+  if (!entry || !(now - entry.at < REFRESH_MS)) return true;
+  return source === 'forecast' && !!entry.value && Date.parse(entry.value.end) <= now;
 });
 
 if (!due.length) return [{ json: { fetch: false } }];

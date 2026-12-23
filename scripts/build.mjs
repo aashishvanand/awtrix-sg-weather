@@ -2,6 +2,7 @@
 // Generates the importable workflow JSONs from src/:
 //
 //   src/workflow.json        node graph, with "@..." markers filled in below
+//   src/error-workflow.json  same, for the companion error workflow
 //   src/code/*.js            Code-node sources shared by every variant
 //   src/code/push/*.js       per-clock push adapters (+ push-common.js)
 //   src/code/tc002-ng/       TC002 payload builder for AWTRIX NG
@@ -11,7 +12,8 @@
 // A line "// @include <path>" in a source file is replaced by that file
 // (relative to src/code/). Published variants get placeholder config only.
 // If local.config.json exists (gitignored; see local.config.example.json),
-// n8n_weather_workflow.local.json is generated from it as well.
+// n8n_weather_workflow.local.json and n8n_weather_error_workflow.local.json
+// are generated from it as well.
 //
 //   npm run build            write the files
 //   npm run build -- --check fail if any file is out of date (CI, tests)
@@ -25,7 +27,14 @@ const CODE = path.join(SRC, 'code');
 
 export const CREDENTIAL_NAME = 'data.gov.sg API key';
 const CONFIG_FIELDS = ['HOME_LAT', 'HOME_LON', 'CLOCK_IP', 'CLOCK2_IP'];
+// The clocks' optional web login (AWTRIX NG: System > Web server); blank = off.
+const LOGIN_FIELDS = ['CLOCK_USER', 'CLOCK_PASS', 'CLOCK2_USER', 'CLOCK2_PASS'];
 const PLACEHOLDER_CONFIG = Object.fromEntries(CONFIG_FIELDS.map((f) => [f, `YOUR_${f}`]));
+// Markers for a Config node's fields: the error workflow needs no coordinates.
+const CONFIG_MARKERS = {
+  '@config': [...CONFIG_FIELDS, ...LOGIN_FIELDS],
+  '@clock-config': ['CLOCK_IP', 'CLOCK2_IP', ...LOGIN_FIELDS],
+};
 
 export const PUBLISHED = [
   { out: 'n8n_weather_workflow.json', name: 'AWTRIX - Live Weather', tc002: 'tc002-ng' },
@@ -34,6 +43,9 @@ export const PUBLISHED = [
 const TC002_DIRS = { ng: 'tc002-ng', stock: 'tc002-stock' };
 const LOCAL_CONFIG = 'local.config.json';
 const LOCAL_OUT = 'n8n_weather_workflow.local.json';
+const ERROR_WORKFLOW = { src: 'error-workflow.json', name: 'Ulanzi - SG Weather (errors)' };
+const ERROR_OUT = 'n8n_weather_error_workflow.json';
+const LOCAL_ERROR_OUT = 'n8n_weather_error_workflow.local.json';
 
 function readCode(rel, seen = []) {
   const file = path.join(CODE, rel);
@@ -42,23 +54,30 @@ function readCode(rel, seen = []) {
   return text.replace(/^[ \t]*\/\/ @include (\S+)[ \t]*$/gm, (_, inc) => readCode(inc, [...seen, file]).trimEnd());
 }
 
-export function buildWorkflow({ name, tc002, config = PLACEHOLDER_CONFIG, credentialId = 'YOUR_CREDENTIAL_ID' }) {
-  const wf = JSON.parse(fs.readFileSync(path.join(SRC, 'workflow.json'), 'utf8'));
-  wf.name = name;
+export function buildWorkflow({ src = 'workflow.json', name, tc002 = '', config = PLACEHOLDER_CONFIG, credentialId = 'YOUR_CREDENTIAL_ID' }) {
+  const wf = JSON.parse(fs.readFileSync(path.join(SRC, src), 'utf8'));
+  // Configured values go in after the marker check: a password may start with
+  // "@", and must never end up in the error message.
+  const fill = [() => { wf.name = name; }];
+  wf.name = '';
   for (const node of wf.nodes) {
     const p = node.parameters;
     if (typeof p.jsCode === 'string' && p.jsCode.startsWith('@code ')) {
       p.jsCode = readCode(p.jsCode.slice(6).replace('{tc002}', tc002)).trimEnd();
     }
-    if (p.assignments && p.assignments.assignments === '@config') {
-      p.assignments.assignments = CONFIG_FIELDS.map((f) => ({ name: f, type: 'string', value: String(config[f] ?? '') }));
+    const fields = p.assignments && CONFIG_MARKERS[p.assignments.assignments];
+    if (fields) {
+      p.assignments.assignments = [];
+      fill.push(() => { p.assignments.assignments = fields.map((f) => ({ name: f, type: 'string', value: String(config[f] ?? '') })); });
     }
     if (node.credentials === '@credential') {
-      node.credentials = { httpHeaderAuth: { id: credentialId, name: CREDENTIAL_NAME } };
+      node.credentials = null;
+      fill.push(() => { node.credentials = { httpHeaderAuth: { id: credentialId, name: CREDENTIAL_NAME } }; });
     }
   }
   const left = JSON.stringify(wf).match(/"@[a-z]+[^"]*"/);
-  if (left) throw new Error(`unfilled marker ${left[0]} in src/workflow.json`);
+  if (left) throw new Error(`unfilled marker ${left[0]} in src/${src}`);
+  for (const f of fill) f();
   return wf;
 }
 
@@ -66,6 +85,7 @@ export const serialize = (wf) => `${JSON.stringify(wf, null, 2)}\n`;
 
 export function outputs() {
   const files = PUBLISHED.map((v) => ({ file: v.out, text: serialize(buildWorkflow(v)) }));
+  files.push({ file: ERROR_OUT, text: serialize(buildWorkflow(ERROR_WORKFLOW)) });
   const localPath = path.join(ROOT, LOCAL_CONFIG);
   if (fs.existsSync(localPath)) {
     const local = JSON.parse(fs.readFileSync(localPath, 'utf8'));
@@ -80,6 +100,9 @@ export function outputs() {
       config: local.config,
       credentialId: local.credentialId || 'YOUR_CREDENTIAL_ID',
     })) });
+    // The error card is an AWTRIX NG layout, so a stock-firmware TC002 is left out.
+    const errorConfig = tc002 === 'tc002-stock' ? { ...local.config, CLOCK2_IP: '' } : local.config;
+    files.push({ file: LOCAL_ERROR_OUT, text: serialize(buildWorkflow({ ...ERROR_WORKFLOW, config: errorConfig })) });
   }
   return files;
 }
