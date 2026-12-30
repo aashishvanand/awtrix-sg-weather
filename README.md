@@ -321,7 +321,7 @@ Every 5 min → Config → Validate Config
   → Build Payloads                           [nearest-match, icon and app selection]
   → Push to Clock                            [PUT /api/v1/apps/pushed/<app>, changed apps]
   → Build Payload TC002 → Push to Clock 2    [optional second clock, see below]
-  → Check Clock Health                       [raises the alerts: failed readings, a clock down for 3 runs]
+  → Check Clock Health                       [raises the alerts: failed or old readings, a clock down for 3 runs]
 ```
 
 The TC002 steps run after the TC001 push rather than in parallel with it, so
@@ -335,7 +335,8 @@ phase and sunrise/sunset need only day-level precision — so polling them every
 5 minutes returns no fresher data. `Resolve Slow Data` caches each of the
 three parts in workflow static data (`$getWorkflowStaticData('global')`) and
 a part is re-fetched only once it is older than 30 minutes (USNO also
-refreshes when the SG date changes), reducing those API calls by roughly 6×.
+refreshes when the SG date changes; a forecast or PM2.5 value too old to show
+is re-fetched right away), reducing those API calls by roughly 6×.
 Only the resolved values are cached — the nearest area's forecast, the nearest
 region's PM2.5, and the handful of USNO fields used — about 400 bytes instead
 of the full datasets.
@@ -370,7 +371,10 @@ straight to `Resolve Slow Data`, so no request is made at all.
 - **Old data counts as missing.** data.gov.sg can answer normally with a stuck
   reading. Temperature and humidity older than 30 minutes, and a forecast or
   PM2.5 item older than 2 hours, are ignored. Data without a usable timestamp
-  is accepted.
+  is accepted. The other cards are still pushed, and `Check Clock Health` then
+  fails the run with `WEATHER STALE`, naming each source and how old it is. A
+  forecast or PM2.5 fetch that fails is reported the same way, once the cached
+  value has run out.
 - **Defensive parsing.** When a response holds several reading sets or items,
   the one with the latest timestamp is used rather than assuming the first is
   newest. Stations and PM2.5 regions reporting a non-numeric value are skipped in favour of the
@@ -447,7 +451,7 @@ The card text is kept short; the full error stays in the n8n execution:
 
 | Card | Cause |
 |---|---|
-| `WEATHER STALE` | No temperature, humidity, forecast or PM2.5 data could be used |
+| `WEATHER STALE` | Temperature, humidity, forecast or PM2.5 data was too old to show, or none of it could be used; the execution names the source |
 | `WEATHER API KEY ERR` | A data.gov.sg fetch was rejected with 401 / 403, or the `data.gov.sg API key` credential is missing |
 | `WEATHER API DOWN` | A data.gov.sg fetch failed some other way (timeout, 5xx) |
 | `WEATHER CONFIG ERR` | Validate Config rejected the Config node |

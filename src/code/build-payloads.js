@@ -330,7 +330,8 @@ if (sgNowMin >= sunsetMin || sgNowMin < sunriseMin) {
 // clock keeps showing that app's last state until its lifetime runs out,
 // at most CORE_LIFETIME_MS). If none of the three core apps could be built,
 // the first item carries an `alert` instead of an app: Check Clock Health
-// fails the run with it, so the error workflow fires. Throwing here would
+// fails the run with it, so the error workflow fires. If only some are missing
+// because their data is too old, it carries `stale` (see below). Throwing here would
 // stop the stock-firmware TC002, which has no lifetimes, from being cleared.
 const items = [];
 if (weatherPayload) items.push({ json: { app: 'current_weather', payload: weatherPayload } });
@@ -350,6 +351,15 @@ if (!items.length) {
   const short = (keyError || liveErrors[0] || { short: 'WEATHER STALE' }).short;
   items.push({ json: { app: null, alert: `${short} | No temperature, humidity, forecast or PM2.5 data available${why ? ` (${why})` : ''}` } });
 }
+// Data that is too old to show takes its card (or half of it) away while the
+// rest of the run succeeds: name the sources on the first item, so Check Clock
+// Health can say why. A failed forecast or PM2.5 fetch only counts once the
+// cached value has run out too.
+const unusable = [
+  ...staleReadings,
+  ...(slow.fetchErrors || []).filter((e) => ['forecast', 'pm25'].some((key) => slow[key] == null && e.startsWith(`${key}: `))),
+];
+if (unusable.length) items[0].json.stale = unusable;
 if (sunPayload) items.push({ json: { app: 'sunrise_sunset', payload: sunPayload } });
 if (moonPayload) items.push({ json: { app: 'moon_phase', payload: moonPayload } });
 return items;

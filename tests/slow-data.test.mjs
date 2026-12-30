@@ -178,6 +178,25 @@ for (const v of VARIANTS) {
       assert.deepEqual(json.fetchErrors, ['forecast: two-hr-forecast: window already over']);
     });
 
+    test('data that turns 2h old within 30 min of its fetch is fetched again: newer data or a named error', async () => {
+      const at = (ts) => ({ data: { ...PM25.data, items: [{ ...PM25.data.items[0], timestamp: ts }] } });
+      const fc = (ts) => forecastResp([{ ...FORECAST.data.items[0], timestamp: ts, valid_period: { text: 'x' } }]);
+      const old = { 'two-hr-forecast': fc('2026-12-06T10:05:00+08:00'), pm25: at('2026-12-06T10:05:00+08:00') };
+      const newer = { 'two-hr-forecast': fc('2026-12-06T12:00:00+08:00'), pm25: at('2026-12-06T12:00:00+08:00') };
+      for (const [dataGov, pm25, errors] of [
+        [old, null, ['forecast: two-hr-forecast: newest item is 120 min old', 'pm25: pm25: newest item is 120 min old']],
+        [newer, 14, []],
+      ]) {
+        const sd = {};
+        assert.equal((await run(sd, { dataGov: old })).json.pm25, 14);  // 115 min old
+        const { plan, json } = await run(sd, { dataGov, now: NOW + 5 * MIN });
+        assert.deepEqual(plan.map((p) => p.source), ['forecast', 'pm25']);
+        assert.equal(json.pm25, pm25);
+        assert.equal(json.forecast === null, pm25 === null);
+        assert.deepEqual(json.fetchErrors, errors);
+      }
+    });
+
     test('PM2.5: a region without a value is skipped for the next one', async () => {
       for (const central of [null, '', 'n/a']) {
         const items = [{ ...PM25.data.items[0], readings: { pm25_one_hourly: { central, west: 30 } } }];

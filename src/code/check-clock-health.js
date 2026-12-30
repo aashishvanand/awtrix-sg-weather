@@ -34,6 +34,11 @@ for (const short of ['WEATHER API KEY ERR', 'WEATHER API DOWN']) {
   if (details.length) alerts.push(`${short} | ${details.join('; ')}`);
 }
 
+// Data that was too old to show, with the source and its age: the run is
+// otherwise a success, and successful runs aren't saved.
+const stale = noData ? [] : $('Build Payloads').first().json.stale || [];
+if (stale.length) alerts.push(`WEATHER STALE | ${stale.join('; ')}`);
+
 if (alerts.length) throw new Error(alerts.join(' || '));
 
 // Pass the last push node's items through unchanged, so the node can be

@@ -120,6 +120,21 @@ for (const v of VARIANTS) {
         /^WEATHER STALE \| .*temperature: newest reading is 31 min old/);
     });
 
+    test('names the sources that were too old to show, on the first item only', async () => {
+      const old = new Date(sgTime('12:00') - 45 * 60000).toISOString();
+      const staleOf = async (...args) => {
+        const [first, ...rest] = (await run(...args)).map((i) => i.json);
+        assert.ok(first.app && rest.every((r) => !('stale' in r)));
+        return first.stale;
+      };
+      const [t, h] = [oneSet({ S_NEAR: 30 }), oneSet({ S_NEAR: 70 })];
+      assert.equal(await staleOf(t, h), undefined);
+      assert.deepEqual(await staleOf(oneSet({ S_NEAR: 30 }, old), h), ['temperature: newest reading is 45 min old']);
+      const fetchErrors = ['forecast: two-hr-forecast: newest item is 150 min old', 'pm25: timeout', 'astro: timeout'];
+      assert.deepEqual(await staleOf(t, h, slow({ forecast: null, fetchErrors })), [fetchErrors[0]]);  // PM2.5 still cached
+      assert.deepEqual(await staleOf(t, h, slow({ fetchErrors })), undefined);
+    });
+
     test('a failed request still leaves the other cards; with nothing left the API problem is named', async () => {
       const none = { data: {} };
       const errors = [{ short: 'WEATHER API KEY ERR', detail: 'temperature: HTTP 401: x' }];

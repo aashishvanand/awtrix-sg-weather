@@ -110,6 +110,15 @@ for (const v of VARIANTS) {
         /^Error: TC001 OFFLINE \| .* \|\| WEATHER API KEY ERR \| humidity.* \|\| WEATHER API DOWN \| temperature/);
     });
 
+    test('Check Clock Health names old data after the other alerts, once', async () => {
+      const [first, ...rest] = PAYLOADS;
+      const built = [{ ...first, stale: ['temperature: newest reading is 45 min old', 'forecast: x'] }, ...rest];
+      await assert.rejects(check({}, [], built), /^Error: WEATHER STALE \| temperature: newest reading is 45 min old; forecast: x$/);
+      await assert.rejects(check({}, [{ short: 'WEATHER API DOWN', detail: 'humidity: timeout' }], built),
+        /^Error: WEATHER API DOWN \| humidity: timeout \|\| WEATHER STALE \| temperature/);
+      await check({});
+    });
+
     test('no weather data: old cards are cleared or left to expire, then the run fails once', async () => {
       const now = Date.parse('2026-12-06T12:00:00+08:00');
       const cfg = { 'Config (edit per location)': config() };
