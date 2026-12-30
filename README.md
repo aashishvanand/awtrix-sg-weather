@@ -335,7 +335,8 @@ phase and sunrise/sunset need only day-level precision — so polling them every
 5 minutes returns no fresher data. `Resolve Slow Data` caches each of the
 three parts in workflow static data (`$getWorkflowStaticData('global')`) and
 a part is re-fetched only once it is older than 30 minutes (USNO also
-refreshes when the SG date changes), reducing those API calls by roughly 6×.
+refreshes when the SG date changes; a forecast or PM2.5 value too old to show
+is re-fetched right away), reducing those API calls by roughly 6×.
 Only the resolved values are cached — the nearest area's forecast, the nearest
 region's PM2.5, and the handful of USNO fields used — about 400 bytes instead
 of the full datasets.

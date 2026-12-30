@@ -23,7 +23,7 @@ const cfg = $('Config (edit per location)').first().json;
 const staticData = $getWorkflowStaticData('global');
 const now = Date.now();
 const REFRESH_MS = 30 * 60 * 1000; // keep in step with Plan Slow Fetches
-const STALE_MS = 2 * 60 * 60 * 1000;
+const STALE_MS = 2 * 60 * 60 * 1000; // keep in step with Plan Slow Fetches
 const TIMEOUT_MS = 10000;
 
 delete staticData.slowWeather; // old cache format (whole datasets)
